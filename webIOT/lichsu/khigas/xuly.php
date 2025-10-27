@@ -1,0 +1,18 @@
+<?php
+$conn = new mysqli("localhost", "root", "", "quantrac_moitruong");
+if ($conn->connect_error) die("Lỗi kết nối: " . $conn->connect_error);
+
+if (isset($_GET['xuly']) && $_GET['xuly'] === 'xoa' && isset($_GET['id'])) {
+    $id = intval($_GET['id']);
+    $sql = "DELETE FROM dulieuthuthap WHERE id_dulieu = $id";
+    if ($conn->query($sql)) {
+        echo "<script>alert('✅ Xóa thành công!'); window.location.href='quanli.php?page=khigas';</script>";
+    } else {
+        echo "<script>alert('❌ Lỗi khi xóa!'); window.history.back();</script>";
+    }
+} else {
+    echo "<script>alert('❌ Tham số không hợp lệ!'); window.history.back();</script>";
+}
+
+$conn->close();
+?>
