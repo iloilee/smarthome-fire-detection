@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { ActivityLogRow, AppVariables, DeviceRow, Env, SensorPoint } from "./types";
 import { ensureDemoAccounts, sessionMiddleware } from "./auth";
 import { api } from "./routes/api";
+import { FAVICON_SVG } from "./ui/layout";
 import { renderAdminPage, renderLoginPage, renderOverviewPage, renderRoomPage, type RoomOverviewData } from "./ui/pages";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -26,6 +27,20 @@ app.onError((err, c) => {
 app.route("/", api);
 
 app.get("/health", (c) => c.json({ ok: true, service: "smarthome-iot" }));
+
+app.get("/favicon.svg", (c) =>
+  c.body(FAVICON_SVG, 200, {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Cache-Control": "public, max-age=86400",
+  })
+);
+
+app.get("/favicon.ico", (c) =>
+  c.body(FAVICON_SVG, 200, {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Cache-Control": "public, max-age=86400",
+  })
+);
 
 app.get("/login", async (c) => {
   await ensureDemoAccounts(c.env.DB);

@@ -9,6 +9,9 @@ export function renderLoginPage(): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Đăng nhập · Anubis SmartHome IoT</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.svg" />
+  <meta name="theme-color" content="#0b1117" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -20,7 +23,7 @@ export function renderLoginPage(): string {
       <section class="auth-aside">
         <div>
           <div class="brand" style="margin-bottom:20px;">
-            <span class="brand-mark">${ICONS.flame}</span>
+            <span class="brand-mark">${ICONS.brand}</span>
             <span>Anubis SmartHome IoT</span>
           </div>
           <h1 style="font-size:26px;font-weight:700;letter-spacing:-0.025em;line-height:1.25;margin-bottom:12px;">

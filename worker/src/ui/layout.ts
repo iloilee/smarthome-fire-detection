@@ -1,7 +1,27 @@
 import type { SessionUser } from "../types";
 import { APP_CSS } from "./styles";
 
+export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172536"/>
+      <stop offset="100%" stop-color="#0b1117"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="32" y1="24" x2="32" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ef4444"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M23 13a14 14 0 0 1 18 0" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" opacity="0.85"/>
+  <path d="M26.5 17.5a8.5 8.5 0 0 1 11 0" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M13 31.5 32 16l19 15.5V48a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4V31.5Z" fill="#0f1b29" stroke="#38bdf8" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M32.5 25c2.5 4.2 7.5 6.8 7.5 12.2a8 8 0 1 1-16 0c0-2.6 1.2-5 3.1-6.7.3 1.7 1.3 2.8 2.6 2.8 1.5 0 2.3-1.2 1.8-3-.3-1.2-.2-2.7 1-5.3Z" fill="url(#flame)"/>
+  <path d="M32 35.5c1.5 1.8 3 3.2 3 5.2a3 3 0 1 1-6 0c0-1.7 1.2-3.4 3-5.2Z" fill="#fde047"/>
+</svg>`;
+
 export const ICONS = {
+  brand: `<svg width="22" height="22" viewBox="0 0 64 64" fill="none"><path d="M23 12a14 14 0 0 1 18 0" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/><path d="M26.5 17a8.5 8.5 0 0 1 11 0" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round"/><path d="M12 31.5 32 15.5l20 16V49a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V31.5Z" stroke="#38bdf8" stroke-width="3.4" stroke-linejoin="round"/><path d="M32.5 25c2.5 4.2 7.5 6.8 7.5 12.2a8 8 0 1 1-16 0c0-2.6 1.2-5 3.1-6.7.3 1.7 1.3 2.8 2.6 2.8 1.5 0 2.3-1.2 1.8-3-.3-1.2-.2-2.7 1-5.3Z" fill="#f97316"/><path d="M32 35.5c1.5 1.8 3 3.2 3 5.2a3 3 0 1 1-6 0c0-1.7 1.2-3.4 3-5.2Z" fill="#fde047"/></svg>`,
   flame: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
   home: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
   sofa: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3"/><path d="M2 11v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v2H6v-2a2 2 0 0 0-4 0Z"/><path d="M4 18v2"/><path d="M20 18v2"/></svg>`,
@@ -49,6 +69,9 @@ export function renderShell(opts: LayoutOptions): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escHtml(title)} · Anubis SmartHome IoT</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.svg" />
+  <meta name="theme-color" content="#0b1117" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -59,7 +82,7 @@ export function renderShell(opts: LayoutOptions): string {
   <header class="topbar">
     <div class="topbar-inner">
       <a href="/" class="brand">
-        <span class="brand-mark">${ICONS.flame}</span>
+        <span class="brand-mark">${ICONS.brand}</span>
         <span>Anubis SmartHome</span>
       </a>
       <nav class="nav-links" aria-label="Điều hướng chính">
