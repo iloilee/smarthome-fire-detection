@@ -1,4 +1,5 @@
 import type { SafetyLevel, SafetyStateRow } from "./types";
+import { recordIncidentOnCritical, updateActiveIncidentOnAck } from "./incidents";
 
 export const GAS_PRE_THRESHOLD = 350;
 export const GAS_EMERG_THRESHOLD = 600;
@@ -267,6 +268,14 @@ export async function executeEmergencyPlaybook(
   }
 
   const state = await getSafetyState(db);
+  await recordIncidentOnCritical(db, {
+    reason,
+    gasAvg: state.gas_avg,
+    temp: state.temp,
+    tempRate: state.temp_rate,
+    flame: state.flame,
+    playbookExecuted: true,
+  });
   return { executed: true, commands: EMERGENCY_MQTT_COMMANDS, state };
 }
 
@@ -311,6 +320,7 @@ export async function acknowledgeSafety(
     ]);
   }
 
+  await updateActiveIncidentOnAck(db, username, action);
   const state = await getSafetyState(db);
   return { ok: true, commands: CLEAR_MQTT_COMMANDS, state };
 }

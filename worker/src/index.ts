@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { ActivityLogRow, AppVariables, DeviceRow, Env, SensorPoint } from "./types";
 import { ensureDemoAccounts, sessionMiddleware } from "./auth";
+import { listScenes, listSchedules, runDueSchedules } from "./automation";
+import { listIncidents, renderIncidentReportHtml } from "./incidents";
 import { api } from "./routes/api";
 import { getSafetyState } from "./safety";
 import { FAVICON_SVG } from "./ui/layout";
@@ -40,6 +42,94 @@ app.get("/favicon.ico", (c) =>
   c.body(FAVICON_SVG, 200, {
     "Content-Type": "image/svg+xml; charset=utf-8",
     "Cache-Control": "public, max-age=86400",
+  })
+);
+
+const MANIFEST_JSON = JSON.stringify(
+  {
+    name: "Anubis SmartHome & Fire Detection",
+    short_name: "Anubis IoT",
+    description: "Giám sát cháy nổ Sensor Fusion, điều khiển thiết bị thông minh 3 phòng & sơ tán liên phòng.",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    orientation: "portrait-primary",
+    background_color: "#0b1117",
+    theme_color: "#0b1117",
+    lang: "vi",
+    icons: [
+      {
+        src: "/favicon.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any maskable",
+      },
+    ],
+  },
+  null,
+  2
+);
+
+const SW_JS = `const CACHE_NAME = 'anubis-iot-pwa-v1';
+const APP_SHELL = ['/', '/login', '/favicon.svg', '/manifest.webmanifest'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined)
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/GetPhong')) return;
+
+  event.respondWith(
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok && (event.request.mode === 'navigate' || url.pathname === '/favicon.svg' || url.pathname === '/manifest.webmanifest')) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => undefined);
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return new Response(
+            '<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Anubis IoT</title></head><body style="background:#0b1117;color:#e6edf3;font-family:system-ui;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center;"><div><h2 style="margin-bottom:8px;">Mất kết nối mạng</h2><p style="color:#94a3b8;margin-bottom:16px;">Cảm biến ESP32 vẫn hoạt động ở chế độ Offline-safe cục bộ. Bấm thử lại khi có mạng.</p><button onclick="location.reload()" style="padding:10px 18px;border-radius:8px;border:none;background:#38bdf8;color:#082f49;font-weight:700;cursor:pointer;">Tải lại trang</button></div></body></html>',
+            { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+          );
+        }
+        return new Response('Offline', { status: 503 });
+      })
+  );
+});
+`;
+
+app.get("/manifest.webmanifest", (c) =>
+  c.body(MANIFEST_JSON, 200, {
+    "Content-Type": "application/manifest+json; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  })
+);
+
+app.get("/sw.js", (c) =>
+  c.body(SW_JS, 200, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "no-cache",
+    "Service-Worker-Allowed": "/",
   })
 );
 
@@ -84,7 +174,7 @@ app.get("/", async (c) => {
     })
   );
 
-  const [logsRes, safetyState] = await Promise.all([
+  const [logsRes, safetyState, scenes, schedules] = await Promise.all([
     c.env.DB.prepare(
       `SELECT l.lichsu_id, l.id_thietbi, l.username, l.hanhdong, l.thoigian, p.tenphong, t.tenthietbi
        FROM lichsuhoatdong l
@@ -94,9 +184,11 @@ app.get("/", async (c) => {
        LIMIT 8`
     ).all<ActivityLogRow>(),
     getSafetyState(c.env.DB),
+    listScenes(c.env.DB),
+    listSchedules(c.env.DB),
   ]);
 
-  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? [], safetyState));
+  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? [], safetyState, scenes, schedules));
 });
 
 app.get("/rooms/:slug", async (c) => {
@@ -158,4 +250,18 @@ app.get("/admin", async (c) => {
   return c.html(renderAdminPage(user, safetyState));
 });
 
-export default app;
+app.get("/admin/incidents/report", async (c) => {
+  const user = c.get("user");
+  if (!user) return c.redirect("/login");
+  if (user.loai_tk !== 1) return c.redirect("/");
+  const status = c.req.query("status") || "all";
+  const { incidents, summary } = await listIncidents(c.env.DB, status);
+  return c.html(renderIncidentReportHtml(incidents, summary, user.tennguoidung || user.username));
+});
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runDueSchedules(env.DB));
+  },
+};

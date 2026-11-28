@@ -148,4 +148,48 @@ CREATE TABLE IF NOT EXISTS safety_state (
   updated_by TEXT NOT NULL DEFAULT 'system'
 );
 
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL DEFAULT 'active',
+  severity TEXT NOT NULL DEFAULT 'critical',
+  room_name TEXT NOT NULL DEFAULT 'Phòng Bếp',
+  reason TEXT NOT NULL,
+  peak_gas REAL NOT NULL DEFAULT 0,
+  peak_temp REAL NOT NULL DEFAULT 0,
+  peak_temp_rate REAL NOT NULL DEFAULT 0,
+  flame_detected INTEGER NOT NULL DEFAULT 0,
+  playbook_actions TEXT NOT NULL DEFAULT '[]',
+  started_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+  acknowledged_at TEXT,
+  resolved_at TEXT,
+  response_seconds INTEGER,
+  acknowledged_by TEXT,
+  resolved_by TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS scenes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT 'home',
+  color TEXT NOT NULL DEFAULT '#38bdf8',
+  actions_json TEXT NOT NULL DEFAULT '[]',
+  last_triggered_at TEXT,
+  last_triggered_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  scene_slug TEXT NOT NULL,
+  time_hhmm TEXT NOT NULL,
+  days_mask TEXT NOT NULL DEFAULT 'daily',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_date TEXT,
+  created_by TEXT NOT NULL DEFAULT 'admin',
+  created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+);
+
 INSERT OR IGNORE INTO safety_state (id) VALUES (1);

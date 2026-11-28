@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { ActivityLogRow, AppVariables, DeviceRow, Env, SafetyLevel, SensorPoint } from "../types";
+import type { ActivityLogRow, AppVariables, DeviceRow, Env, IncidentStatus, SafetyLevel, SensorPoint } from "../types";
 import {
   acknowledgeSafety,
   CLEAR_MQTT_COMMANDS,
@@ -9,6 +9,21 @@ import {
   getSafetyState,
   saveSafetyState,
 } from "../safety";
+import {
+  deleteIncidentById,
+  formatIncidentsCsv,
+  listIncidents,
+  recordIncidentOnCritical,
+  updateIncidentById,
+} from "../incidents";
+import {
+  activateScene,
+  createSchedule,
+  deleteSchedule,
+  listScenes,
+  listSchedules,
+  toggleSchedule,
+} from "../automation";
 import {
   clearSessionCookie,
   ensureDemoAccounts,
@@ -377,6 +392,15 @@ api.post("/api/alerts/gas", requireApiAuth, async (c) => {
       const pb = await executeEmergencyPlaybook(c.env.DB, user.username, evalRes.reason);
       playbookExecuted = pb.executed;
       state = pb.state;
+    } else {
+      await recordIncidentOnCritical(c.env.DB, {
+        reason: evalRes.reason,
+        gasAvg,
+        temp,
+        tempRate,
+        flame,
+        playbookExecuted: false,
+      });
     }
 
     return c.json({
@@ -454,6 +478,108 @@ api.post("/api/emergency/ack", requireApiAuth, async (c) => {
   const user = c.get("user")!;
   const res = await acknowledgeSafety(c.env.DB, user.username, action);
   return c.json({ ok: res.ok, commands: res.commands ?? CLEAR_MQTT_COMMANDS, state: res.state });
+});
+
+// ==================== SCENES & SCHEDULES (B2) ====================
+api.get("/api/scenes", requireApiAuth, async (c) => {
+  const scenes = await listScenes(c.env.DB);
+  return c.json({ ok: true, scenes });
+});
+
+api.post("/api/scenes/:slug/activate", requireApiAuth, async (c) => {
+  const slug = c.req.param("slug") ?? "";
+  const user = c.get("user")!;
+  const res = await activateScene(c.env.DB, slug, user.username);
+  if (!res.ok) return c.json({ ok: false, error: res.error }, 404);
+  return c.json({ ok: true, scene: res.scene, commands: res.commands, updatedCount: res.updatedCount });
+});
+
+api.get("/api/schedules", requireApiAuth, async (c) => {
+  const schedules = await listSchedules(c.env.DB);
+  return c.json({ ok: true, schedules });
+});
+
+api.post("/api/schedules", requireApiAuth, async (c) => {
+  const body = await c.req
+    .json<{ name?: string; scene_slug?: string; time_hhmm?: string; days_mask?: string }>()
+    .catch(() => ({} as { name?: string; scene_slug?: string; time_hhmm?: string; days_mask?: string }));
+  const user = c.get("user")!;
+  const res = await createSchedule(
+    c.env.DB,
+    {
+      name: body.name ?? "",
+      scene_slug: body.scene_slug ?? "",
+      time_hhmm: body.time_hhmm ?? "",
+      days_mask: body.days_mask ?? "daily",
+    },
+    user.username
+  );
+  if (!res.ok) return c.json({ ok: false, error: res.error }, 400);
+  return c.json({ ok: true, schedule: res.schedule }, 201);
+});
+
+api.patch("/api/schedules/:id", requireApiAuth, async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID lịch không hợp lệ." }, 400);
+  const body = await c.req
+    .json<{ enabled?: number | boolean; run_now?: boolean }>()
+    .catch(() => ({} as { enabled?: number | boolean; run_now?: boolean }));
+
+  if (body.run_now) {
+    const row = await c.env.DB.prepare("SELECT scene_slug, name FROM schedules WHERE id = ? LIMIT 1")
+      .bind(id)
+      .first<{ scene_slug: string; name: string }>();
+    if (!row) return c.json({ ok: false, error: "Không tìm thấy lịch." }, 404);
+    const user = c.get("user")!;
+    const res = await activateScene(c.env.DB, row.scene_slug, `${user.username} (lịch: ${row.name})`);
+    return c.json({ ok: res.ok, scene: res.scene, commands: res.commands, updatedCount: res.updatedCount });
+  }
+
+  await toggleSchedule(c.env.DB, id, body.enabled ? 1 : 0);
+  return c.json({ ok: true });
+});
+
+api.delete("/api/schedules/:id", requireApiAuth, async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID lịch không hợp lệ." }, 400);
+  await deleteSchedule(c.env.DB, id);
+  return c.json({ ok: true });
+});
+
+// ==================== ADMIN INCIDENTS & REPORTS (A3) ====================
+api.get("/api/admin/incidents", requireApiAdmin, async (c) => {
+  const status = c.req.query("status") || "all";
+  const data = await listIncidents(c.env.DB, status);
+  return c.json({ ok: true, ...data });
+});
+
+api.get("/api/admin/incidents/export", requireApiAdmin, async (c) => {
+  const status = c.req.query("status") || "all";
+  const { incidents } = await listIncidents(c.env.DB, status);
+  const csv = formatIncidentsCsv(incidents);
+  return c.body(csv, 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="anubis-incidents-${new Date().toISOString().slice(0, 10)}.csv"`,
+  });
+});
+
+api.patch("/api/admin/incidents/:id", requireApiAdmin, async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID sự cố không hợp lệ." }, 400);
+  const body = await c.req
+    .json<{ status?: IncidentStatus; note?: string }>()
+    .catch(() => ({} as { status?: IncidentStatus; note?: string }));
+  const user = c.get("user")!;
+  const updated = await updateIncidentById(c.env.DB, id, { status: body.status, note: body.note }, user.username);
+  if (!updated) return c.json({ ok: false, error: "Không tìm thấy sự cố." }, 404);
+  return c.json({ ok: true });
+});
+
+api.delete("/api/admin/incidents/:id", requireApiAdmin, async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID sự cố không hợp lệ." }, 400);
+  await deleteIncidentById(c.env.DB, id);
+  return c.json({ ok: true });
 });
 
 // ==================== ADMIN APIs ====================
@@ -793,8 +919,18 @@ api.get("/GetPhongBep.php", async (c) => {
     if (evalRes.level === "critical" && prev.playbook_active === 0) {
       await executeEmergencyPlaybook(c.env.DB, "esp32-bep", evalRes.reason);
       playbookActive = true;
+    } else if (evalRes.level === "critical") {
+      await recordIncidentOnCritical(c.env.DB, {
+        reason: evalRes.reason,
+        gasAvg,
+        temp,
+        tempRate,
+        flame,
+        playbookExecuted: false,
+      });
+      playbookActive = prev.playbook_active === 1;
     } else {
-      playbookActive = evalRes.level === "critical" && prev.playbook_active === 1;
+      playbookActive = false;
     }
   }
 
