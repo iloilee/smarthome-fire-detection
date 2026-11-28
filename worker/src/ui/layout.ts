@@ -20,7 +20,7 @@ export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" h
   <path d="M32 35.5c1.5 1.8 3 3.2 3 5.2a3 3 0 1 1-6 0c0-1.7 1.2-3.4 3-5.2Z" fill="#fde047"/>
 </svg>`;
 
-export const THEME_INIT_SCRIPT = `<script>(function(){try{var t=localStorage.getItem('anubis_theme')||'light';if(t==='dark'){document.documentElement.setAttribute('data-theme','dark');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content','#071316');}}catch(e){}})();</script>`;
+export const THEME_INIT_SCRIPT = `<script>(function(){try{var t=localStorage.getItem('anubis_theme')||'dark';if(t==='dark'){document.documentElement.setAttribute('data-theme','dark');var m=document.getElementById('meta-theme-color');if(m)m.setAttribute('content','#071316');}}catch(e){}})();</script>`;
 
 export const ICONS = {
   brand: `<svg width="22" height="22" viewBox="0 0 64 64" fill="none"><path d="M23 12a14 14 0 0 1 18 0" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/><path d="M26.5 17a8.5 8.5 0 0 1 11 0" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 31.5 32 15.5l20 16V49a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V31.5Z" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round"/><path d="M32.5 25c2.5 4.2 7.5 6.8 7.5 12.2a8 8 0 1 1-16 0c0-2.6 1.2-5 3.1-6.7.3 1.7 1.3 2.8 2.6 2.8 1.5 0 2.3-1.2 1.8-3-.3-1.2-.2-2.7 1-5.3Z" fill="#f97316"/><path d="M32 35.5c1.5 1.8 3 3.2 3 5.2a3 3 0 1 1-6 0c0-1.7 1.2-3.4 3-5.2Z" fill="#fde047"/></svg>`,
@@ -49,7 +49,6 @@ export const ICONS = {
   download: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`,
   printer: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>`,
   clipboard: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>`,
-  smartphone: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>`,
 };
 
 export function escHtml(str: string): string {
@@ -102,7 +101,7 @@ export function renderShell(opts: LayoutOptions): string {
   <link rel="shortcut icon" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/favicon.svg" />
-  <meta name="theme-color" id="meta-theme-color" content="#0d9488" />
+  <meta name="theme-color" id="meta-theme-color" content="#071316" />
   ${THEME_INIT_SCRIPT}
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -129,16 +128,15 @@ export function renderShell(opts: LayoutOptions): string {
         ${user.loai_tk === 1 ? `<a href="/admin" class="nav-link ${activeNav === "admin" ? "active" : ""}">${ICONS.database}<span>Quản trị</span></a>` : ""}
       </nav>
       <div class="topbar-right">
-        <button type="button" id="pwa-install-btn" class="btn btn-sm" style="display:none;" title="Cài đặt thành ứng dụng trên điện thoại/desktop">${ICONS.smartphone}<span>Cài App</span></button>
         <button type="button" id="theme-toggle-btn" class="theme-toggle-btn" title="Chuyển chế độ Sáng / Tối" aria-label="Chuyển chế độ Sáng / Tối">
-          <span id="theme-toggle-icon" style="display:inline-flex;">${ICONS.moon}</span>
-          <span id="theme-toggle-label">Tối</span>
+          <span id="theme-toggle-icon" style="display:inline-flex;">${ICONS.sun}</span>
+          <span id="theme-toggle-label">Sáng</span>
         </button>
         <button type="button" id="sim-mode-toggle" class="pill demo" title="Chuyển giữa chế độ Live Demo 24/7 và chỉ nhận MQTT từ mạch ESP32">
           <span class="dot"></span>
           <span id="sim-mode-label">Demo Live</span>
         </button>
-        <span class="pill topbar-user-pill" title="Tài khoản đang đăng nhập">${escHtml(user.tennguoidung)} (${user.loai_tk === 1 ? "Admin" : "User"})</span>
+        <span class="pill topbar-user-pill" title="${escHtml(user.tennguoidung)} (${user.loai_tk === 1 ? "Quản trị viên" : "Người dùng"})">${user.loai_tk === 1 ? "Admin" : "User"}</span>
         <button type="button" id="logout-btn" class="btn btn-sm" title="Đăng xuất">${ICONS.logout}<span>Thoát</span></button>
       </div>
     </div>
@@ -267,24 +265,10 @@ export function renderShell(opts: LayoutOptions): string {
         location.href = '/login';
       });
 
-      // ===== B3: PWA Install & Service Worker =====
+      // ===== B3: PWA Service Worker =====
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
-      let deferredInstallPrompt = null;
-      const pwaBtn = document.getElementById('pwa-install-btn');
-      window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        deferredInstallPrompt = e;
-        if (pwaBtn) pwaBtn.style.display = 'inline-flex';
-      });
-      pwaBtn?.addEventListener('click', async () => {
-        if (!deferredInstallPrompt) return;
-        deferredInstallPrompt.prompt();
-        await deferredInstallPrompt.userChoice.catch(() => {});
-        deferredInstallPrompt = null;
-        if (pwaBtn) pwaBtn.style.display = 'none';
-      });
 
       // ===== Shared Global MQTT WSS Client =====
       const topicSubs = new Map();

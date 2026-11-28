@@ -140,12 +140,12 @@ button, input, select {
 .topbar-inner {
   max-width: 1360px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 20px;
   height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 
 .brand {
@@ -173,7 +173,10 @@ button, input, select {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -183,10 +186,10 @@ button, input, select {
 .nav-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px;
+  gap: 6px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text-muted);
   border: 1px solid transparent;
@@ -208,7 +211,8 @@ button, input, select {
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -908,6 +912,34 @@ tr:hover td { background: var(--surface-2); }
   .admin-layout { grid-template-columns: 1fr; }
 }
 
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.admin-form-grid-user {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 900px) {
+  .admin-form-grid,
+  .admin-form-grid-user {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .admin-form-grid,
+  .admin-form-grid-user {
+    grid-template-columns: 1fr;
+  }
+}
+
 .sidebar-nav {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1097,11 +1129,24 @@ tr:hover td { background: var(--surface-2); }
   display: none;
 }
 
+@media (max-width: 1120px) {
+  .topbar-inner { padding: 0 14px; gap: 10px; }
+  .brand { font-size: 15px; }
+  #theme-toggle-label,
+  #logout-btn span { display: none; }
+  .theme-toggle-btn { padding: 6px 8px; }
+  #logout-btn { padding: 6px 8px; }
+}
+
 @media (max-width: 768px) {
   .topbar .nav-links,
   .topbar-user-pill {
     display: none;
   }
+
+  .topbar-inner { padding: 0 12px; gap: 8px; }
+  .brand { font-size: 14.5px; gap: 8px; }
+  #sim-mode-toggle { padding: 4px 8px; font-size: 11.5px; }
 
   .mobile-bottom-nav {
     display: grid;

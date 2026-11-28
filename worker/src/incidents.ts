@@ -332,7 +332,8 @@ export function formatIncidentsCsv(incidents: IncidentRow[]): string {
 export function renderIncidentReportHtml(
   incidents: IncidentRow[],
   summary: IncidentSummaryStats,
-  generatedBy: string
+  generatedBy: string,
+  statusFilter = "all"
 ): string {
   const rowsHtml = incidents
     .map((r) => {
@@ -383,11 +384,11 @@ export function renderIncidentReportHtml(
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: #0f172a; color: #0f172a; padding: 24px; line-height: 1.5; }
-    .toolbar { max-width: 1080px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #e2e8f0; }
+    body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background: #071316; color: #0f172a; padding: 24px; line-height: 1.5; }
+    .toolbar { max-width: 1080px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #ecfeff; }
     .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
-    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 13.5px; font-weight: 600; text-decoration: none; cursor: pointer; }
-    .btn-primary { background: #0284c7; border-color: #0284c7; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(94,234,212,0.25); background: #0d1f24; color: #ecfeff; font-size: 13.5px; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .btn-primary { background: #0d9488; border-color: #0d9488; color: #ffffff; }
     .sheet { max-width: 1080px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 32px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
     .report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 18px; border-bottom: 2px solid #e2e8f0; margin-bottom: 20px; }
     .report-head h1 { font-size: 22px; color: #0f172a; margin-bottom: 4px; }
@@ -418,7 +419,7 @@ export function renderIncidentReportHtml(
     <div><strong>Xem trước Báo cáo PCCC</strong> · Chọn "In / Lưu PDF" để xuất file PDF</div>
     <div class="btn-row">
       <a href="/admin" class="btn">← Quay lại Quản trị</a>
-      <a href="/api/admin/incidents/export" class="btn">Tải CSV</a>
+      <a href="/api/admin/incidents/export?status=${encodeURIComponent(statusFilter)}" class="btn">Tải CSV</a>
       <button type="button" class="btn btn-primary" onclick="window.print()">In / Lưu PDF</button>
     </div>
   </div>

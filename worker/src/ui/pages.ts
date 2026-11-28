@@ -13,7 +13,7 @@ export function renderLoginPage(): string {
   <link rel="shortcut icon" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/favicon.svg" />
-  <meta name="theme-color" id="meta-theme-color" content="#0d9488" />
+  <meta name="theme-color" id="meta-theme-color" content="#071316" />
   ${THEME_INIT_SCRIPT}
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -25,8 +25,8 @@ export function renderLoginPage(): string {
   <div class="auth-shell">
     <div class="auth-theme-float">
       <button type="button" id="theme-toggle-btn" class="theme-toggle-btn" title="Chuyển chế độ Sáng / Tối" aria-label="Chuyển chế độ Sáng / Tối">
-        <span id="theme-toggle-icon" style="display:inline-flex;">${ICONS.moon}</span>
-        <span id="theme-toggle-label">Tối</span>
+        <span id="theme-toggle-icon" style="display:inline-flex;">${ICONS.sun}</span>
+        <span id="theme-toggle-label">Sáng</span>
       </button>
     </div>
 
@@ -281,7 +281,7 @@ export function renderOverviewPage(
           const on = isStateOn(dev.trangthai);
           if (dev.id_thietbi === 4) {
             return `
-            <div class="room-device-item">
+            <div class="room-device-item" data-static-dev="4" data-room-id="${room.id_phong}" data-on="${on}">
               <div style="min-width:0;">
                 <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(dev.tenthietbi)}</div>
                 <div style="font-size:12px;color:${on ? "var(--emerald-text)" : "var(--text-muted)"};font-weight:600;">${escHtml(dev.trangthai)} (Keypad)</div>
@@ -465,7 +465,7 @@ export function renderOverviewPage(
 
             <div style="font-size:13px;color:var(--text-muted);" id="overview-fusion-reason">${escHtml(safetyState?.reason ?? "Môi trường ổn định (Gas < 350 ppm, Nhiệt < 38°C)")}</div>
             <div class="mono" style="font-size:12px;color:var(--text-dim);">
-              Hoạt động: <strong style="color:var(--text);" id="overview-active-total">${activeDevices}/${totalDevices}</strong> thiết bị · Playbook: ${safetyState?.playbook_active ? "ĐANG KÍCH HOẠT" : "Sẵn sàng"}
+              Hoạt động: <strong style="color:var(--text);" id="overview-active-total" data-total="${totalDevices}">${activeDevices}/${totalDevices}</strong> thiết bị · Playbook: ${safetyState?.playbook_active ? "ĐANG KÍCH HOẠT" : "Sẵn sàng"}
             </div>
           </div>
         </div>
@@ -619,11 +619,15 @@ export function renderOverviewPage(
               }
               const cntEl = document.querySelector('[data-room-count="' + roomId + '"]');
               if (cntEl) {
-                const roomSwitches = document.querySelectorAll('.ios-switch[data-room-id="' + roomId + '"]');
-                let active = 0;
-                roomSwitches.forEach((el) => { if (el.getAttribute('data-on') === 'true') active += 1; });
-                const total = Number(cntEl.getAttribute('data-total') || roomSwitches.length);
-                cntEl.textContent = active + '/' + total + ' thiết bị đang bật';
+                const roomActive = document.querySelectorAll('.ios-switch[data-room-id="' + roomId + '"][data-on="true"], [data-static-dev][data-room-id="' + roomId + '"][data-on="true"]').length;
+                const roomTotal = Number(cntEl.getAttribute('data-total') || document.querySelectorAll('.ios-switch[data-room-id="' + roomId + '"], [data-static-dev][data-room-id="' + roomId + '"]').length);
+                cntEl.textContent = roomActive + '/' + roomTotal + ' thiết bị đang bật';
+              }
+              const totalEl = document.getElementById('overview-active-total');
+              if (totalEl) {
+                const allActive = document.querySelectorAll('.ios-switch[data-overview-dev][data-on="true"], [data-static-dev][data-on="true"]').length;
+                const allTotal = Number(totalEl.getAttribute('data-total') || 0);
+                totalEl.textContent = allActive + '/' + allTotal;
               }
               window.SMARTHOME.toast(actionText + ' thành công', 'ok');
             } else {
@@ -1062,12 +1066,24 @@ export function renderRoomPage(props: RoomPageProps): string {
           if (ch.options.scales?.y?.ticks) ch.options.scales.y.ticks.color = t.text;
           if (ch.options.scales?.y?.grid) ch.options.scales.y.grid.color = t.grid;
           if (ch.options.plugins?.legend?.labels) ch.options.plugins.legend.labels.color = t.text;
-          ch.update();
         });
+        if (tempChart) {
+          tempChart.data.datasets[0].borderColor = t.amber;
+          tempChart.data.datasets[0].backgroundColor = t.amber + '26';
+          tempChart.update();
+        }
         if (humiChart) {
           humiChart.data.datasets[0].borderColor = t.accent;
           humiChart.data.datasets[0].backgroundColor = t.accent + '26';
           humiChart.update();
+        }
+        if (gasChart) {
+          const stLevel = window.SMARTHOME_SAFETY?.getState()?.level || 'normal';
+          if (stLevel === 'normal') {
+            gasChart.data.datasets[0].borderColor = t.emerald;
+            gasChart.data.datasets[0].backgroundColor = t.emerald + '26';
+          }
+          gasChart.update();
         }
       });
 
@@ -1140,8 +1156,9 @@ export function renderRoomPage(props: RoomPageProps): string {
         if (banner) banner.classList.toggle('visible', isCrit);
         if (bannerTitle) bannerTitle.textContent = st.reason || 'Cảnh báo cháy khẩn cấp!';
         if (gasChart) {
-          gasChart.data.datasets[0].borderColor = isCrit ? '#ef4444' : isWarn ? '#f59e0b' : '#10b981';
-          gasChart.data.datasets[0].backgroundColor = isCrit ? 'rgba(239,68,68,0.22)' : isWarn ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.18)';
+          const em = getChartTokens().emerald;
+          gasChart.data.datasets[0].borderColor = isCrit ? '#ef4444' : isWarn ? '#f59e0b' : em;
+          gasChart.data.datasets[0].backgroundColor = isCrit ? 'rgba(239,68,68,0.22)' : isWarn ? 'rgba(245,158,11,0.18)' : (em + '26');
         }
       }
 
@@ -1644,6 +1661,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
         };
 
         if (adminChart) adminChart.destroy();
+        const t = getAdminChartTokens();
         const ctx = document.getElementById('adminSensorChart').getContext('2d');
         adminChart = new Chart(ctx, {
           type: 'line',
@@ -1659,7 +1677,15 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
               pointRadius: 3
             }]
           },
-          options: { responsive: true, maintainAspectRatio: false }
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: t.text } } },
+            scales: {
+              x: { ticks: { color: t.text }, grid: { display: false } },
+              y: { ticks: { color: t.text }, grid: { color: t.grid } }
+            }
+          }
         });
       }
 
@@ -1692,7 +1718,14 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
               <tbody>\${rowsHtml || '<tr><td colspan="6" style="text-align:center;">Không có dữ liệu</td></tr>'}</tbody>
             </table>
           </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+            <button class="btn btn-sm" \${page <= 1 ? 'disabled' : ''} id="logs-prev-p">Trang trước</button>
+            <span class="pill mono">Trang \${page} / \${data.totalPages || 1}</span>
+            <button class="btn btn-sm" \${page >= (data.totalPages || 1) ? 'disabled' : ''} id="logs-next-p">Trang sau</button>
+          </div>
         \`;
+        document.getElementById('logs-prev-p')?.addEventListener('click', () => loadLogs(category, page - 1));
+        document.getElementById('logs-next-p')?.addEventListener('click', () => loadLogs(category, page + 1));
         window.__setLogCat = (c) => loadLogs(c, 1);
         window.__delLog = async (id) => {
           await fetch('/api/admin/logs/' + id, { method: 'DELETE' });
@@ -1717,7 +1750,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
 
         content.innerHTML = \`
           <div class="panel-header"><div class="panel-title"><span>Danh sách thiết bị IoT (\${data.devices.length})</span></div></div>
-          <form id="add-device-form" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:8px;margin-bottom:16px;">
+          <form id="add-device-form" class="admin-form-grid">
             <input class="input" name="tenthietbi" placeholder="Tên thiết bị mới..." required />
             <input class="input" name="trangthai" value="Tắt" required />
             <select class="input" name="phong_id">\${data.rooms.map(r => \`<option value="\${r.id_phong}">\${esc(r.tenphong)}</option>\`).join('')}</select>
@@ -1773,7 +1806,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
 
         content.innerHTML = \`
           <div class="panel-header"><div class="panel-title"><span>Quản lý tài khoản (\${data.users.length})</span></div></div>
-          <form id="add-user-form" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:8px;margin-bottom:16px;">
+          <form id="add-user-form" class="admin-form-grid-user">
             <input class="input" name="username" placeholder="Username" required />
             <input class="input" name="tennguoidung" placeholder="Họ tên" required />
             <input class="input" type="password" name="password" placeholder="Mật khẩu >= 6 ký tự" required />
