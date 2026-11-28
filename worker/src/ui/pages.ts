@@ -1,4 +1,4 @@
-import type { ActivityLogRow, DeviceRow, SensorPoint, SessionUser } from "../types";
+import type { ActivityLogRow, DeviceRow, SafetyStateRow, SensorPoint, SessionUser } from "../types";
 import { APP_CSS } from "./styles";
 import { ICONS, escHtml, renderShell } from "./layout";
 
@@ -180,15 +180,22 @@ export interface RoomOverviewData {
   sensors: Record<string, number | null>;
 }
 
-export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[], recentLogs: ActivityLogRow[]): string {
+export function renderOverviewPage(
+  user: SessionUser,
+  rooms: RoomOverviewData[],
+  recentLogs: ActivityLogRow[],
+  safetyState?: SafetyStateRow
+): string {
   const totalDevices = rooms.reduce((acc, r) => acc + r.devices.length, 0);
   const activeDevices = rooms.reduce(
     (acc, r) => acc + r.devices.filter((d) => ["Hoạt Động", "Mở"].includes(d.trangthai)).length,
     0
   );
   const kitchen = rooms.find((r) => r.id_phong === 3);
-  const gasVal = kitchen?.sensors?.Gas ?? 250;
-  const gasDanger = gasVal > 600;
+  const gasVal = safetyState ? Math.round(safetyState.gas_avg) : kitchen?.sensors?.Gas ?? 250;
+  const safetyLevel = safetyState?.level ?? (gasVal > 600 ? "critical" : "normal");
+  const gasDanger = safetyLevel === "critical";
+  const gasWarning = safetyLevel === "warning";
 
   const roomCards = rooms
     .map((room) => {
@@ -197,14 +204,17 @@ export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[],
       const humi = room.sensors.DoAm ?? "--";
       const gas = room.sensors.Gas;
       const activeCnt = room.devices.filter((d) => ["Hoạt Động", "Mở"].includes(d.trangthai)).length;
-      const isRoomAlert = (typeof gas === "number" && gas > 600) || (typeof temp === "number" && temp > 40);
+      const isRoomCritical = room.id_phong === 3 ? gasDanger : typeof temp === "number" && temp > 45;
+      const isRoomWarn = room.id_phong === 3 ? gasWarning : typeof temp === "number" && temp >= 38;
+      const pillCls = isRoomCritical ? "danger" : isRoomWarn ? "warning" : "live";
+      const pillLabel = isRoomCritical ? "Khẩn cấp" : isRoomWarn ? "Cảnh báo sớm" : "Bình thường";
 
       return `
       <section class="panel" style="display:flex;flex-direction:column;gap:16px;">
         <div class="panel-header" style="margin-bottom:0;">
           <div class="panel-title">${icon}<span>${escHtml(room.tenphong)}</span></div>
-          <span class="pill ${isRoomAlert ? "danger" : "live"}">
-            <span class="dot"></span>${isRoomAlert ? "Cảnh báo" : "Bình thường"}
+          <span class="pill ${pillCls}">
+            <span class="dot"></span>${pillLabel}
           </span>
         </div>
 
@@ -221,7 +231,7 @@ export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[],
             room.id_phong === 3
               ? `<div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;">
                    <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Khí Gas</div>
-                   <div class="mono" style="font-size:20px;font-weight:700;color:${gasDanger ? "#f87171" : "var(--emerald)"};">${gas ?? "--"} <span style="font-size:12px;">ppm</span></div>
+                   <div class="mono" style="font-size:20px;font-weight:700;color:${gasDanger ? "#f87171" : gasWarning ? "#fbbf24" : "var(--emerald)"};">${gas ?? "--"} <span style="font-size:12px;">ppm</span></div>
                  </div>`
               : ""
           }
@@ -248,38 +258,43 @@ export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[],
     )
     .join("");
 
+  const fusionLabel = gasDanger ? "KHẨN CẤP" : gasWarning ? "Cảnh báo sớm" : "An toàn";
+  const fusionColor = gasDanger ? "#fca5a5" : gasWarning ? "#fbbf24" : "var(--emerald)";
+  const rateText = safetyState ? `${safetyState.temp_rate >= 0 ? "+" : ""}${Number(safetyState.temp_rate).toFixed(1)}°C/p` : "0.0°C/p";
+
   const body = `
     <div class="page-head">
       <div>
         <h1>Trung tâm điều khiển SmartHome</h1>
-        <p class="page-sub">Giám sát môi trường đa phòng, phát hiện rò rỉ khí gas và điều khiển thiết bị qua MQTT &amp; Edge API.</p>
+        <p class="page-sub">Sensor Fusion đa cảm biến, Playbook sơ tán liên phòng và điều khiển thiết bị qua MQTT &amp; Edge API.</p>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <a href="/rooms/kitchen" class="btn btn-danger">${ICONS.flame}<span>Kiểm tra Phòng Bếp &amp; Khí Gas</span></a>
+        <button type="button" id="overview-evacuate-btn" class="btn btn-danger-solid">${ICONS.alert}<span>Kích hoạt sơ tán khẩn cấp</span></button>
+        <a href="/rooms/kitchen" class="btn btn-danger">${ICONS.flame}<span>Kiểm tra Phòng Bếp &amp; Gas</span></a>
         ${user.loai_tk === 1 ? `<a href="/admin" class="btn">${ICONS.database}<span>Quản trị dữ liệu</span></a>` : ""}
       </div>
     </div>
 
     <div class="metrics-strip">
-      <div class="metric-box">
-        <div class="metric-label"><span>Khu vực giám sát</span>${ICONS.home}</div>
-        <div class="metric-value mono">3 phòng</div>
-        <div class="metric-foot">Khách · Ngủ · Bếp</div>
+      <div class="metric-box ${gasDanger ? "alert" : gasWarning ? "warning" : ""}" id="overview-fusion-box">
+        <div class="metric-label"><span>Trạng thái Sensor Fusion</span>${ICONS.flame}</div>
+        <div class="metric-value" style="font-size:22px;color:${fusionColor};" id="overview-fusion-level">${fusionLabel}</div>
+        <div class="metric-foot" id="overview-fusion-reason">${escHtml(safetyState?.reason ?? "Gas < 350 ppm, Nhiệt < 38°C")}</div>
       </div>
       <div class="metric-box">
         <div class="metric-label"><span>Thiết bị hoạt động</span>${ICONS.cpu}</div>
         <div class="metric-value mono" style="color:var(--emerald);">${activeDevices} / ${totalDevices}</div>
-        <div class="metric-foot">Đồng bộ trạng thái trên D1</div>
+        <div class="metric-foot">Playbook liên phòng: ${safetyState?.playbook_active ? "ĐANG KÍCH HOẠT" : "Sẵn sàng"}</div>
       </div>
-      <div class="metric-box ${gasDanger ? "alert" : ""}">
-        <div class="metric-label"><span>Cảm biến Khí Gas Bếp</span>${ICONS.alert}</div>
-        <div class="metric-value mono" style="color:${gasDanger ? "#fca5a5" : "var(--emerald)"};">${gasVal} ppm</div>
-        <div class="metric-foot">Ngưỡng an toàn &lt; 600 ppm</div>
+      <div class="metric-box ${gasDanger ? "alert" : gasWarning ? "warning" : ""}">
+        <div class="metric-label"><span>Gas TB (MA6) · ΔT/Δt</span>${ICONS.alert}</div>
+        <div class="metric-value mono" style="color:${fusionColor};">${gasVal} ppm</div>
+        <div class="metric-foot mono">ΔT/Δt: ${rateText} · Nhả &lt; 450 ppm</div>
       </div>
       <div class="metric-box">
-        <div class="metric-label"><span>Giao thức kết nối</span>${ICONS.flame}</div>
+        <div class="metric-label"><span>Giao thức &amp; Lịch sử</span>${ICONS.home}</div>
         <div class="metric-value" style="font-size:20px;">MQTT + HTTPS</div>
-        <div class="metric-foot mono">broker.emqx.io · ANUBIS_IOT/*</div>
+        <div class="metric-foot mono">3 phòng · ANUBIS_IOT/*</div>
       </div>
     </div>
 
@@ -309,11 +324,38 @@ export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[],
     </section>
   `;
 
+  const scripts = `
+  <script>
+    (function initOverview() {
+      document.getElementById('overview-evacuate-btn')?.addEventListener('click', () => {
+        window.SMARTHOME_SAFETY?.triggerEvacuate('Kích hoạt sơ tán khẩn cấp từ trang Tổng quan');
+      });
+      window.addEventListener('smarthome:safety-update', (e) => {
+        const st = e.detail;
+        if (!st) return;
+        const box = document.getElementById('overview-fusion-box');
+        const lv = document.getElementById('overview-fusion-level');
+        const rs = document.getElementById('overview-fusion-reason');
+        if (box) {
+          box.classList.toggle('alert', st.level === 'critical');
+          box.classList.toggle('warning', st.level === 'warning');
+        }
+        if (lv) {
+          lv.textContent = st.level === 'critical' ? 'KHẨN CẤP' : st.level === 'warning' ? 'Cảnh báo sớm' : 'An toàn';
+          lv.style.color = st.level === 'critical' ? '#fca5a5' : st.level === 'warning' ? '#fbbf24' : 'var(--emerald)';
+        }
+        if (rs) rs.textContent = st.reason || '';
+      });
+    })();
+  </script>`;
+
   return renderShell({
     title: "Tổng quan",
     activeNav: "overview",
     user,
+    safetyState,
     body,
+    scripts,
   });
 }
 
@@ -323,10 +365,11 @@ interface RoomPageProps {
   devices: DeviceRow[];
   sensors: Record<string, number | null>;
   history: Record<string, SensorPoint[]>;
+  safetyState?: SafetyStateRow;
 }
 
 export function renderRoomPage(props: RoomPageProps): string {
-  const { user, room, devices, sensors, history } = props;
+  const { user, room, devices, sensors, history, safetyState } = props;
   const activeNav = room.slug as "living-room" | "bedroom" | "kitchen";
   const mqttTopic =
     room.id_phong === 1 ? "ANUBIS_IOT/PHONGKHACH" : room.id_phong === 2 ? "ANUBIS_IOT/PHONGNGU" : "ANUBIS_IOT/PHONGBEP";
@@ -356,21 +399,25 @@ export function renderRoomPage(props: RoomPageProps): string {
   const initGas = sensors.Gas ?? 250;
 
   const extraHead = `
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   `;
 
+  const initLevel = safetyState?.level ?? (initGas > 600 ? "critical" : initGas >= 350 ? "warning" : "normal");
+  const initGasAvg = safetyState ? Math.round(safetyState.gas_avg) : initGas;
+  const initRate = safetyState ? Number(safetyState.temp_rate) : 0;
+  const initFlame = safetyState?.flame ?? 0;
+
   const body = `
-    <div id="gas-alert-banner" class="alert-banner ${room.id_phong === 3 && initGas > 600 ? "visible" : ""}">
+    <div id="gas-alert-banner" class="alert-banner ${room.id_phong === 3 && initLevel === "critical" ? "visible" : ""}">
       <div class="alert-banner-left">
         ${ICONS.alert}
         <div>
-          <strong style="font-size:15px;">CẢNH BÁO KHẨN: Nồng độ khí gas vượt ngưỡng an toàn (&gt; 600 ppm)!</strong>
-          <div style="font-size:13px;opacity:0.9;">Đã kích hoạt còi cảnh báo &amp; ghi nhận sự kiện vào nhật ký hệ thống.</div>
+          <strong style="font-size:15px;" id="room-alert-title">${escHtml(safetyState?.reason ?? "CẢNH BÁO KHẨN: Nồng độ khí gas vượt ngưỡng!")}</strong>
+          <div style="font-size:13px;opacity:0.9;">Đã bật Quạt hút Bếp, ngắt Máy lạnh &amp; kích hoạt Playbook thoát hiểm liên phòng.</div>
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        ${room.id_phong === 3 ? `<button type="button" id="stop-gas-sim-btn" class="btn btn-sm">Tắt giả lập rò rỉ</button>` : ""}
+        ${room.id_phong === 3 ? `<button type="button" id="stop-gas-sim-btn" class="btn btn-sm btn-success">Khôi phục &amp; tắt giả lập</button>` : ""}
       </div>
     </div>
 
@@ -388,7 +435,9 @@ export function renderRoomPage(props: RoomPageProps): string {
         }
         ${
           room.id_phong === 3
-            ? `<button type="button" id="sim-gas-btn" class="btn btn-danger-solid">${ICONS.flame}<span>Mô phỏng rò rỉ Gas (&gt; 600 ppm)</span></button>`
+            ? `<button type="button" id="sim-noise-btn" class="btn" title="Tạo 1 xung gas ngắn lúc bật bếp (1 chu kỳ) để chứng minh bộ lọc chống báo động giả">${ICONS.alert}<span>Test nhiễu nấu ăn (1 xung)</span></button>
+               <button type="button" id="sim-flame-btn" class="btn btn-danger" title="Kích hoạt cảm biến lửa quang học KY-026">${ICONS.flame}<span>Lửa KY-026: TẮT</span></button>
+               <button type="button" id="sim-gas-btn" class="btn btn-danger-solid">${ICONS.flame}<span>Mô phỏng Cháy / Rò rỉ Gas</span></button>`
             : ""
         }
       </div>
@@ -398,20 +447,28 @@ export function renderRoomPage(props: RoomPageProps): string {
       <div class="metric-box" id="temp-box">
         <div class="metric-label"><span>Nhiệt độ hiện tại</span>${ICONS.thermometer}</div>
         <div class="metric-value mono" style="color:var(--amber);" id="val-temp">${initTemp}°C</div>
-        <div class="metric-foot">Ngưỡng cảnh báo &gt; 40.0°C</div>
+        <div class="metric-foot">Pre-alarm ≥ 38°C · ΔT/Δt ≥ +3°C/p</div>
       </div>
       <div class="metric-box" id="humi-box">
         <div class="metric-label"><span>Độ ẩm không khí</span>${ICONS.droplet}</div>
         <div class="metric-value mono" style="color:var(--accent);" id="val-humi">${initHumi}%</div>
-        <div class="metric-foot">Ngưỡng cảnh báo &gt; 80.0%</div>
+        <div class="metric-foot">Không hú còi giả khi hơi nước &gt; 80%</div>
       </div>
       ${
         room.id_phong === 3
-          ? `<div class="metric-box ${initGas > 600 ? "alert" : ""}" id="gas-box">
-               <div class="metric-label"><span>Nồng độ Khí Gas</span>${ICONS.alert}</div>
-               <div class="metric-value mono" id="val-gas" style="color:${initGas > 600 ? "#fca5a5" : "var(--emerald)"};">${initGas} ppm</div>
-               <div class="gas-meter-track"><div class="gas-meter-fill" id="gas-meter-fill" style="width:${Math.min(100, Math.round(initGas / 10))}%;"></div></div>
-               <div class="metric-foot" id="gas-state-text">${initGas > 600 ? "Nguy hiểm · Vượt ngưỡng 600 ppm" : "An toàn · Ngưỡng 600 ppm"}</div>
+          ? `<div class="metric-box ${initLevel === "critical" ? "alert" : initLevel === "warning" ? "warning" : ""}" id="gas-box">
+               <div class="metric-label"><span>Khí Gas &amp; MA6</span>${ICONS.alert}</div>
+               <div class="metric-value mono" id="val-gas" style="color:${initLevel === "critical" ? "#fca5a5" : initLevel === "warning" ? "#fbbf24" : "var(--emerald)"};">${initGas} ppm</div>
+               <div class="gas-meter-track"><div class="gas-meter-fill" id="gas-meter-fill" style="width:${Math.min(100, Math.round(initGasAvg / 10))}%;"></div></div>
+               <div class="metric-foot mono" id="gas-state-text">TB MA6: ${initGasAvg} ppm · Nhả &lt; 450 ppm</div>
+             </div>
+             <div class="metric-box ${initLevel === "critical" ? "alert" : initLevel === "warning" ? "warning" : ""}" id="fusion-box">
+               <div class="metric-label"><span>Sensor Fusion (3 cấp)</span><span id="fusion-pill" class="pill ${initLevel === "critical" ? "danger" : initLevel === "warning" ? "warning" : "live"}" style="padding:2px 8px;font-size:11px;">${initLevel.toUpperCase()}</span></div>
+               <div class="fusion-grid mono" style="font-size:12px;">
+                 <div class="fusion-cell">ΔT/Δt: <strong id="val-rate">${initRate >= 0 ? "+" : ""}${initRate.toFixed(1)}°C/p</strong></div>
+                 <div class="fusion-cell">KY-026: <strong id="val-flame">${initFlame ? "CÓ LỬA" : "An toàn"}</strong></div>
+               </div>
+               <div class="metric-foot" id="fusion-reason">${escHtml(safetyState?.reason ?? "Chờ mẫu cảm biến")} (${safetyState?.consecutive_high ?? 0}/3 chu kỳ)</div>
              </div>`
           : ""
       }
@@ -548,12 +605,12 @@ export function renderRoomPage(props: RoomPageProps): string {
       const INIT_HISTORY = ${JSON.stringify(history)};
       let autoMode = false;
       let gasLeakSim = false;
+      let flameSim = false;
+      let noiseSpikeRemaining = 0;
       let lastMqttAt = 0;
       let lastTemp = ${Number(initTemp)};
       let lastHumi = ${Number(initHumi)};
       let lastGas = ${Number(initGas)};
-      let mqttClient = null;
-      let mqttConnected = false;
 
       // ===== Chart.js setup =====
       Chart.defaults.color = '#94a3b8';
@@ -628,24 +685,67 @@ export function renderRoomPage(props: RoomPageProps): string {
         chart.update();
       }
 
-      function playAlertBeep() {
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return;
-          const ctx = new AudioCtx();
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.value = 880;
-          gain.gain.value = 0.08;
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start();
-          osc.stop(ctx.currentTime + 0.16);
-        } catch {}
+      function updateKitchenFusionUI(st) {
+        if (ROOM_ID !== 3 || !st) return;
+        const gasValEl = document.getElementById('val-gas');
+        const gasFillEl = document.getElementById('gas-meter-fill');
+        const gasBox = document.getElementById('gas-box');
+        const gasText = document.getElementById('gas-state-text');
+        const fusionBox = document.getElementById('fusion-box');
+        const fusionPill = document.getElementById('fusion-pill');
+        const rateEl = document.getElementById('val-rate');
+        const flameEl = document.getElementById('val-flame');
+        const reasonEl = document.getElementById('fusion-reason');
+        const banner = document.getElementById('gas-alert-banner');
+        const bannerTitle = document.getElementById('room-alert-title');
+
+        const isCrit = st.level === 'critical';
+        const isWarn = st.level === 'warning';
+        const color = isCrit ? '#fca5a5' : isWarn ? '#fbbf24' : 'var(--emerald)';
+
+        if (gasValEl) {
+          gasValEl.textContent = Math.round(st.gas || 0) + ' ppm';
+          gasValEl.style.color = color;
+        }
+        if (gasFillEl) {
+          gasFillEl.style.width = Math.min(100, Math.round((st.gas_avg || 0) / 10)) + '%';
+          gasFillEl.style.background = isCrit ? 'var(--danger)' : isWarn ? 'var(--amber)' : 'var(--emerald)';
+        }
+        if (gasBox) {
+          gasBox.classList.toggle('alert', isCrit);
+          gasBox.classList.toggle('warning', isWarn);
+        }
+        if (fusionBox) {
+          fusionBox.classList.toggle('alert', isCrit);
+          fusionBox.classList.toggle('warning', isWarn);
+        }
+        if (gasText) {
+          gasText.textContent = 'TB MA6: ' + Math.round(st.gas_avg || 0) + ' ppm · Nhả < 450 ppm';
+        }
+        if (fusionPill) {
+          fusionPill.className = 'pill ' + (isCrit ? 'danger' : isWarn ? 'warning' : 'live');
+          fusionPill.textContent = (st.level || 'normal').toUpperCase();
+        }
+        if (rateEl) {
+          const dt = Number(st.temp_rate || 0);
+          rateEl.textContent = (dt >= 0 ? '+' : '') + dt.toFixed(1) + '°C/p';
+        }
+        if (flameEl) {
+          flameEl.textContent = st.flame ? 'CÓ LỬA' : 'An toàn';
+          flameEl.style.color = st.flame ? '#fca5a5' : 'var(--emerald)';
+        }
+        if (reasonEl) {
+          reasonEl.textContent = (st.reason || '') + ' (' + (st.consecutive_high || 0) + '/3 chu kỳ)';
+        }
+        if (banner) banner.classList.toggle('visible', isCrit);
+        if (bannerTitle) bannerTitle.textContent = st.reason || 'Cảnh báo cháy khẩn cấp!';
+        if (gasChart) {
+          gasChart.data.datasets[0].borderColor = isCrit ? '#ef4444' : isWarn ? '#f59e0b' : '#10b981';
+          gasChart.data.datasets[0].backgroundColor = isCrit ? 'rgba(239,68,68,0.22)' : isWarn ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.18)';
+        }
       }
 
-      function applySensorData(data) {
+      async function applySensorData(data, forceSync) {
         if (typeof data.temp === 'number') {
           lastTemp = data.temp;
           const el = document.getElementById('val-temp');
@@ -664,42 +764,23 @@ export function renderRoomPage(props: RoomPageProps): string {
         }
         if (typeof data.gas === 'number' && ROOM_ID === 3) {
           lastGas = data.gas;
-          const gasValEl = document.getElementById('val-gas');
-          const gasFillEl = document.getElementById('gas-meter-fill');
-          const gasBox = document.getElementById('gas-box');
-          const gasText = document.getElementById('gas-state-text');
-          const banner = document.getElementById('gas-alert-banner');
-          const isDanger = data.gas > 600;
-
-          if (gasValEl) {
-            gasValEl.textContent = Math.round(data.gas) + ' ppm';
-            gasValEl.style.color = isDanger ? '#fca5a5' : 'var(--emerald)';
-          }
-          if (gasFillEl) {
-            gasFillEl.style.width = Math.min(100, Math.round(data.gas / 10)) + '%';
-            gasFillEl.style.background = isDanger ? 'var(--danger)' : data.gas > 420 ? 'var(--amber)' : 'var(--emerald)';
-          }
-          if (gasBox) gasBox.classList.toggle('alert', isDanger);
-          if (gasText) gasText.textContent = isDanger ? 'Nguy hiểm · Vượt ngưỡng 600 ppm' : 'An toàn · Ngưỡng 600 ppm';
-          if (banner) banner.classList.toggle('visible', isDanger);
-          if (gasChart) {
-            gasChart.data.datasets[0].borderColor = isDanger ? '#ef4444' : '#10b981';
-            gasChart.data.datasets[0].backgroundColor = isDanger ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.18)';
-          }
           pushPoint(gasChart, Math.round(data.gas), 600);
-
-          if (isDanger) {
-            playAlertBeep();
-            fetch('/api/alerts/gas', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ gas: data.gas })
-            }).catch(() => {});
+          if (window.SMARTHOME_SAFETY) {
+            const st = await window.SMARTHOME_SAFETY.ingestKitchenTelemetry(data, Boolean(forceSync));
+            updateKitchenFusionUI(st);
           }
         }
       }
 
-      // ===== MQTT WebSocket connection =====
+      function setDeviceDomState(key, stateText) {
+        const stEl = document.getElementById('st-' + key);
+        if (!stEl) return;
+        stEl.textContent = stateText;
+        const on = stateText.toLowerCase().includes('hoạt') || stateText.toLowerCase().includes('mở');
+        stEl.className = 'device-state ' + (on ? 'on' : 'off');
+      }
+
+      // ===== Shared MQTT WebSocket integration =====
       const mqttBadge = document.getElementById('mqtt-badge');
       const mqttStatusText = document.getElementById('mqtt-status-text');
       function setMqttBadge(ok, text) {
@@ -708,64 +789,56 @@ export function renderRoomPage(props: RoomPageProps): string {
         mqttStatusText.textContent = text;
       }
 
-      function connectMqtt() {
-        if (typeof Paho === 'undefined') {
-          setMqttBadge(false, 'Live Demo (Offline MQTT)');
-          return;
-        }
-        try {
-          mqttClient = new Paho.MQTT.Client('wss://broker.emqx.io:8084/mqtt', 'anubis-web-' + Math.random().toString(16).slice(2, 10));
-          mqttClient.onConnectionLost = () => {
-            mqttConnected = false;
-            setMqttBadge(false, 'MQTT mất kết nối');
-          };
-          mqttClient.onMessageArrived = (msg) => {
-            try {
-              const parsed = JSON.parse(msg.payloadString);
-              if (parsed && typeof parsed === 'object') {
-                lastMqttAt = Date.now();
-                setMqttBadge(true, 'ESP32 MQTT Live');
-                applySensorData(parsed);
-              }
-            } catch {}
-          };
-          mqttClient.connect({
-            useSSL: true,
-            timeout: 5,
-            onSuccess: () => {
-              mqttConnected = true;
-              mqttClient.subscribe(TOPIC);
-              setMqttBadge(true, 'EMQX Connected');
-            },
-            onFailure: () => {
-              setMqttBadge(false, 'Demo Mode (EMQX blocked)');
+      if (window.SMARTHOME_MQTT) {
+        window.SMARTHOME_MQTT.onStatus(setMqttBadge);
+        window.SMARTHOME_MQTT.subscribeTopic(TOPIC, (payloadString) => {
+          if (!payloadString || !payloadString.trim().startsWith('{')) return;
+          try {
+            const parsed = JSON.parse(payloadString);
+            if (parsed && typeof parsed === 'object') {
+              lastMqttAt = Date.now();
+              setMqttBadge(true, 'ESP32 MQTT Live');
+              applySensorData(parsed, false);
             }
-          });
-        } catch {
-          setMqttBadge(false, 'Demo Mode');
-        }
+          } catch {}
+        });
       }
-      connectMqtt();
 
       function sendMqttCommand(cmd) {
-        if (mqttClient && mqttConnected) {
-          try {
-            const m = new Paho.MQTT.Message(cmd);
-            m.destinationName = TOPIC;
-            mqttClient.send(m);
-          } catch {}
-        }
+        window.SMARTHOME_MQTT?.publish(TOPIC, cmd);
       }
+
+      window.addEventListener('smarthome:safety-update', (e) => {
+        if (ROOM_ID === 3 && e.detail) updateKitchenFusionUI(e.detail);
+      });
+
+      window.addEventListener('smarthome:playbook-applied', () => {
+        if (ROOM_ID === 3) {
+          setDeviceDomState('quat', 'Hoạt Động');
+          setDeviceDomState('maylanh', 'Tắt');
+        } else if (ROOM_ID === 1) {
+          setDeviceDomState('maylanh', 'Tắt');
+          setDeviceDomState('rem', 'Mở');
+          const msgEl = document.getElementById('door-msg');
+          if (msgEl) {
+            msgEl.textContent = 'Cửa chính đã TỰ ĐỘNG MỞ theo Playbook sơ tán khẩn cấp!';
+            msgEl.style.color = '#fca5a5';
+          }
+        } else if (ROOM_ID === 2) {
+          setDeviceDomState('maylanh', 'Tắt');
+          setDeviceDomState('rem', 'Mở');
+        }
+      });
 
       // ===== Built-in 24/7 Live Demo Simulator =====
       setInterval(() => {
         if (!window.SMARTHOME.simMode) return;
         if (Date.now() - lastMqttAt < 4500) return;
 
-        const nextTemp = Number((lastTemp + (Math.random() - 0.5) * 0.6).toFixed(1));
-        const clampedTemp = Math.min(37.5, Math.max(23.5, nextTemp));
-        const nextHumi = Number((lastHumi + (Math.random() - 0.5) * 1.4).toFixed(1));
-        const clampedHumi = Math.min(77.0, Math.max(50.0, nextHumi));
+        let nextTemp = Number((lastTemp + (Math.random() - 0.5) * 0.6).toFixed(1));
+        let clampedTemp = Math.min(37.5, Math.max(23.5, nextTemp));
+        let nextHumi = Number((lastHumi + (Math.random() - 0.5) * 1.4).toFixed(1));
+        let clampedHumi = Math.min(77.0, Math.max(50.0, nextHumi));
 
         const payload = { temp: clampedTemp, humi: clampedHumi };
         if (ROOM_ID === 1) {
@@ -773,13 +846,21 @@ export function renderRoomPage(props: RoomPageProps): string {
         }
         if (ROOM_ID === 3) {
           if (gasLeakSim) {
-            payload.gas = Math.round(740 + Math.random() * 140);
+            payload.temp = Number(Math.min(54.0, Math.max(38.0, lastTemp + 2.2)).toFixed(1));
+            payload.gas = Math.round(730 + Math.random() * 140);
+          } else if (noiseSpikeRemaining > 0) {
+            noiseSpikeRemaining -= 1;
+            payload.humi = 86.4;
+            payload.gas = 685;
+            payload.gas_avg = 615;
+            payload.temp = 33.4;
           } else {
-            const nextGas = Math.round(lastGas > 500 ? 255 : lastGas + (Math.random() - 0.5) * 26);
-            payload.gas = Math.min(340, Math.max(210, nextGas));
+            const nextGas = Math.round(lastGas > 500 ? 255 : lastGas + (Math.random() - 0.5) * 24);
+            payload.gas = Math.min(335, Math.max(210, nextGas));
           }
+          payload.flame = flameSim ? 1 : 0;
         }
-        applySensorData(payload);
+        applySensorData(payload, false);
       }, 2500);
 
       // ===== Device controls =====
@@ -853,26 +934,62 @@ export function renderRoomPage(props: RoomPageProps): string {
         }
       });
 
-      // ===== Gas Leak Simulation (Kitchen) =====
-      function setGasLeakMode(active) {
-        gasLeakSim = active;
-        const btn = document.getElementById('sim-gas-btn');
-        if (btn) {
-          btn.innerHTML = active
-            ? '${ICONS.alert}<span>Đang rò rỉ Gas · Bấm để khôi phục</span>'
-            : '${ICONS.flame}<span>Mô phỏng rò rỉ Gas (&gt; 600 ppm)</span>';
+      // ===== Sensor Fusion Simulations (Kitchen) =====
+      function syncSimButtons() {
+        const gasBtn = document.getElementById('sim-gas-btn');
+        if (gasBtn) {
+          gasBtn.innerHTML = gasLeakSim
+            ? '${ICONS.alert}<span>Đang mô phỏng Cháy · Bấm để dừng</span>'
+            : '${ICONS.flame}<span>Mô phỏng Cháy / Rò rỉ Gas</span>';
         }
-        if (active) {
-          applySensorData({ temp: Number((lastTemp + 1.8).toFixed(1)), humi: lastHumi, gas: 785 });
-          window.SMARTHOME.toast('Đã kích hoạt mô phỏng rò rỉ khí gas (> 600 ppm)!', 'error');
-        } else {
-          applySensorData({ temp: 31.2, humi: 59.0, gas: 248 });
-          window.SMARTHOME.toast('Đã khôi phục nồng độ khí gas an toàn', 'ok');
+        const flameBtn = document.getElementById('sim-flame-btn');
+        if (flameBtn) {
+          flameBtn.innerHTML = flameSim
+            ? '${ICONS.alert}<span>Lửa KY-026: CÓ LỬA</span>'
+            : '${ICONS.flame}<span>Lửa KY-026: TẮT</span>';
         }
       }
 
+      function setGasLeakMode(active) {
+        gasLeakSim = active;
+        if (!active) flameSim = false;
+        syncSimButtons();
+        if (active) {
+          window.SMARTHOME_SAFETY?.resetLocalBuffer();
+          applySensorData({ temp: Number((lastTemp + 4.8).toFixed(1)), humi: lastHumi, gas: 785, gas_avg: 740, temp_rate: 4.5, flame: flameSim ? 1 : 0 }, true);
+          window.SMARTHOME.toast('Đã kích hoạt mô phỏng cháy & Playbook sơ tán liên phòng!', 'error');
+        } else {
+          window.SMARTHOME_SAFETY?.acknowledgeEmergency('reset');
+          applySensorData({ temp: 31.2, humi: 59.0, gas: 248, gas_avg: 248, temp_rate: 0, flame: 0 }, true);
+        }
+      }
+
+      document.getElementById('sim-noise-btn')?.addEventListener('click', () => {
+        noiseSpikeRemaining = 1;
+        window.SMARTHOME_SAFETY?.resetLocalBuffer();
+        applySensorData({ temp: 33.4, humi: 86.4, gas: 685, gas_avg: 615, temp_rate: 0.5, flame: 0 }, true);
+        window.SMARTHOME.toast('Đã bắn 1 xung nhiễu nấu ăn (86% ẩm, 685 ppm): chỉ vào Pre-alarm, không hú còi giả!', 'ok');
+      });
+
+      document.getElementById('sim-flame-btn')?.addEventListener('click', () => {
+        flameSim = !flameSim;
+        syncSimButtons();
+        if (flameSim) {
+          applySensorData({ temp: 41.5, humi: lastHumi, gas: 490, gas_avg: 480, temp_rate: 3.4, flame: 1 }, true);
+        } else if (!gasLeakSim) {
+          window.SMARTHOME_SAFETY?.acknowledgeEmergency('reset');
+        }
+      });
+
       document.getElementById('sim-gas-btn')?.addEventListener('click', () => setGasLeakMode(!gasLeakSim));
       document.getElementById('stop-gas-sim-btn')?.addEventListener('click', () => setGasLeakMode(false));
+
+      window.addEventListener('smarthome:safety-reset', () => {
+        gasLeakSim = false;
+        flameSim = false;
+        noiseSpikeRemaining = 0;
+        syncSimButtons();
+      });
     })();
   </script>`;
 
@@ -880,13 +997,14 @@ export function renderRoomPage(props: RoomPageProps): string {
     title: room.tenphong,
     activeNav,
     user,
+    safetyState,
     extraHead,
     body,
     scripts,
   });
 }
 
-export function renderAdminPage(user: SessionUser): string {
+export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow): string {
   const extraHead = `
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -1182,6 +1300,7 @@ export function renderAdminPage(user: SessionUser): string {
     title: "Quản trị dữ liệu",
     activeNav: "admin",
     user,
+    safetyState,
     extraHead,
     body,
     scripts,

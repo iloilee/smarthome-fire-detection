@@ -13,10 +13,11 @@
 #define REM_OPEN 120
 #define REM_CLOSE 60
 RTC_DS1307 rtc;
-const float TEMP_THRESHOLD = 40.0;
+const float TEMP_THRESHOLD = 45.0;
 const float HUMI_THRESHOLD = 80.0;
 Servo quat;
 Servo rem;
+bool emergencyEvac = false;
 bool quatBat = false;
 int servoGoc = 0;
 bool servoHuong = true;
@@ -28,6 +29,7 @@ const char* password = "";
 const char* mqttServer = "broker.emqx.io";
 const int mqttPort = 1883;
 const char* mqttTopic = "ANUBIS_IOT/PHONGNGU";
+const char* mqttEmergencyTopic = "ANUBIS_IOT/EMERGENCY";
 const char* mqttID = "phongngu001-fbsuid-jhweg-sdfjw-23jf92-76uwt";
 // Doi sang http://localhost/webIOT/GetPhongNgu.php neu chay local XAMPP
 String baseURL = "https://iot.anubis.id.vn/GetPhongNgu.php";
@@ -66,6 +68,15 @@ void callback(char *topic, byte *message, unsigned int length) {
   else if (msg == "TATQUATPHONGNGU") {quatBat = false; quat.write(90);}
   else if (msg == "MOREMPHONGNGU") {rem.write(REM_OPEN);}
   else if (msg == "DONGREMPHONGNGU") {rem.write(REM_CLOSE);}
+  else if (msg == "EVACUATE") {
+    emergencyEvac = true;
+    rem.write(REM_OPEN);
+    digitalWrite(led2, LOW);
+    digitalWrite(BUZZER_PIN, HIGH);
+  } else if (msg == "CLEAR") {
+    emergencyEvac = false;
+    digitalWrite(BUZZER_PIN, LOW);
+  }
 }
 void connectWiFi() {
   Serial.print("Connecting to WiFi");
@@ -82,6 +93,7 @@ void reconnectMQTT() {
     {
       Serial.println("connected!");
       mqttClient.subscribe(mqttTopic);
+      mqttClient.subscribe(mqttEmergencyTopic);
     }
     else
     {
@@ -104,16 +116,16 @@ void handleSensorAndPublish() {
   }
   lcd.setCursor(0,1); lcd.print("-Nhiet do: " + String(temp) + " C   ");
   lcd.setCursor(0,2); lcd.print("-Do am:    " + String(humi) + " %   ");
-  // ==== CẢNH BÁO BẰNG BUZZER ====
-  if (temp > TEMP_THRESHOLD || humi > HUMI_THRESHOLD) {
+  // ==== CẢNH BÁO BẰNG BUZZER (Khong bao dong gia theo do am) ====
+  if (emergencyEvac || temp > TEMP_THRESHOLD) {
     digitalWrite(BUZZER_PIN, HIGH);   
     lcd.setCursor(0,1);
-    lcd.print("  !!! CANH BAO !!!  ");
+    lcd.print("!! SO TAN KHAN !!   ");
     lcd.setCursor(0,2);
-    lcd.print("  !!! CANH BAO !!!  ");
+    lcd.print("REM: MO | MAYLANH:0 ");
     lcd.setCursor(0,3);
-    lcd.print("  !!! CANH BAO !!!  ");
-    Serial.println("!!!Cảnh báo nhiệt độ, độ ẩm quá cao!!!.");
+    lcd.print("Kiem tra Phong Bep! ");
+    Serial.println("!!! CANH BAO KHAN CAP / SO TAN !!!");
   } else {
     digitalWrite(BUZZER_PIN, LOW);
     lcd.setCursor(0,3);

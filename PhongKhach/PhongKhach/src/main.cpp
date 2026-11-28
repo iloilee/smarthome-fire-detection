@@ -12,13 +12,18 @@
 #define DHTTYPE DHT22
 #define BUZZER_PIN 14
 #define LDR_PIN 34   
+#define DOOR_PIN 12
+#define DOOR_OPEN 120
+#define DOOR_CLOSE 0
 #define REM_OPEN 120 
 #define REM_CLOSE 60 
 RTC_DS1307 rtc;
-const float TEMP_THRESHOLD = 40.0;
+const float TEMP_THRESHOLD = 45.0;
 const float HUMI_THRESHOLD = 80.0;
 Servo quat;
 Servo rem;
+Servo cua;
+bool emergencyEvac = false;
 bool quatBat = false;
 int servoGoc = 0;
 bool servoHuong = true; 
@@ -32,6 +37,7 @@ const char *password = "";
 const char *mqttServer = "broker.emqx.io";
 const int mqttPort = 1883;
 const char *mqttTopic = "ANUBIS_IOT/PHONGKHACH";
+const char *mqttEmergencyTopic = "ANUBIS_IOT/EMERGENCY";
 const char *mqttID = "c232a507-0ec9-4d91-bafb-c2349a91488e";
 // Doi sang http://localhost/webIOT/GetPhongKhach.php neu chay local XAMPP
 String baseURL = "https://iot.anubis.id.vn/GetPhongKhach.php";
@@ -72,6 +78,18 @@ void callback(char *topic, byte *message, unsigned int length) {
   else if (msg == "TATQUATPHONGKHACH") {quatBat = false; quat.write(90);}
   else if (msg == "MOREMPHONGKHACH") { rem.write(REM_OPEN);}
   else if (msg == "DONGREMPHONGKHACH") {rem.write(REM_CLOSE);}
+  else if (msg == "MOCUAPHONGKHACH") { cua.write(DOOR_OPEN); }
+  else if (msg == "DONGCUAPHONGKHACH") { cua.write(DOOR_CLOSE); }
+  else if (msg == "EVACUATE") {
+    emergencyEvac = true;
+    cua.write(DOOR_OPEN);
+    rem.write(REM_OPEN);
+    digitalWrite(led2, LOW);
+    digitalWrite(BUZZER_PIN, HIGH);
+  } else if (msg == "CLEAR") {
+    emergencyEvac = false;
+    digitalWrite(BUZZER_PIN, LOW);
+  }
   if(msg == "AutoMode_ON") {AutoMode = true;}
   else if(msg == "AutoMode_OFF") {AutoMode = false;}
 }
@@ -90,6 +108,7 @@ void reconnectMQTT(){
     {
       Serial.println("connected!");
       mqttClient.subscribe(mqttTopic);
+      mqttClient.subscribe(mqttEmergencyTopic);
     }
     else
     {
@@ -116,16 +135,16 @@ void handleSensorAndPublish() {
     lcd.setCursor(0,2); lcd.print("-Do am:    " + String(humi) + " %   ");
     lcd.setCursor(0,3); lcd.print("-Chuyen dong: " + pirStatus + "   ");
   }
-  // ==== CẢNH BÁO BẰNG BUZZER ====
-  if (temp > TEMP_THRESHOLD || humi > HUMI_THRESHOLD) {
+  // ==== CẢNH BÁO BẰNG BUZZER (Khong bao dong gia theo do am) ====
+  if (emergencyEvac || temp > TEMP_THRESHOLD) {
     digitalWrite(BUZZER_PIN, HIGH);   
     lcd.setCursor(0,1);
-    lcd.print("  !!! CANH BAO !!!  ");
+    lcd.print("!! SO TAN KHAN !!   ");
     lcd.setCursor(0,2);
-    lcd.print("  !!! CANH BAO !!!  ");
+    lcd.print("CUA: MO | REM: MO   ");
     lcd.setCursor(0,3);
-    lcd.print("  !!! CANH BAO !!!  ");
-    Serial.println("!!!Cảnh báo nhiệt độ, độ ẩm quá cao!!!.");
+    lcd.print("MAYLANH: TAT        ");
+    Serial.println("!!! CANH BAO KHAN CAP / SO TAN !!!");
   } else {
     digitalWrite(BUZZER_PIN, LOW);
   }
@@ -202,6 +221,8 @@ void setup(){
   quat.write(90);
   rem.attach(25);       
   rem.write(REM_CLOSE); 
+  cua.attach(DOOR_PIN);
+  cua.write(DOOR_CLOSE);
   if (!rtc.begin()) {
   Serial.println("Khong tim thay module RTC!");
   } else {

@@ -183,6 +183,98 @@ button, input, select {
   border-color: rgba(239, 68, 68, 0.5);
 }
 
+.pill.warning {
+  color: #fde68a;
+  background: var(--amber-bg);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+/* ===== GLOBAL FIRE ALARM BANNER ===== */
+.global-alarm {
+  display: none;
+  border-bottom: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(127, 29, 29, 0.92);
+  color: #fee2e2;
+  padding: 12px 24px;
+  backdrop-filter: blur(8px);
+}
+
+.global-alarm.warning {
+  display: block;
+  background: rgba(120, 53, 15, 0.92);
+  border-bottom-color: rgba(245, 158, 11, 0.55);
+  color: #fef3c7;
+}
+
+.global-alarm.critical {
+  display: block;
+  animation: alarm-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes alarm-pulse {
+  0%, 100% { background: rgba(127, 29, 29, 0.94); }
+  50% { background: rgba(185, 28, 28, 0.96); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-alarm.critical { animation: none; }
+}
+
+.global-alarm-inner {
+  max-width: 1360px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+
+.playbook-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.playbook-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.28);
+  color: inherit;
+}
+
+.playbook-chip.chip-done {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(110, 231, 183, 0.55);
+  color: #d1fae5;
+}
+
+.metric-box.warning {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.fusion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fusion-cell {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
 .dot {
   width: 7px;
   height: 7px;

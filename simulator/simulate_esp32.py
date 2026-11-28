@@ -1,4 +1,5 @@
 import argparse
+from collections import deque
 import json
 import os
 import random
@@ -13,21 +14,48 @@ if hasattr(sys.stdout, "reconfigure"):
 
 MQTT_BROKER = "broker.emqx.io"
 MQTT_PORT = 1883
-TOPICS = ["ANUBIS_IOT/PHONGKHACH", "ANUBIS_IOT/PHONGNGU", "ANUBIS_IOT/PHONGBEP"]
+TOPICS = [
+    "ANUBIS_IOT/PHONGKHACH",
+    "ANUBIS_IOT/PHONGNGU",
+    "ANUBIS_IOT/PHONGBEP",
+    "ANUBIS_IOT/EMERGENCY",
+]
 BASE_URL = "https://iot.anubis.id.vn"
 TRIGGER_GAS_FILE = os.path.join(os.path.dirname(__file__), "trigger_gas.txt")
+TRIGGER_FLAME_FILE = os.path.join(os.path.dirname(__file__), "trigger_flame.txt")
 
 PUBLISH_INTERVAL = 3.0
 HTTP_INTERVAL = 10.0
 
 device_states = {
-    "ANUBIS_IOT/PHONGKHACH": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE", "auto": False},
+    "ANUBIS_IOT/PHONGKHACH": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE", "cua": "CLOSE", "auto": False},
     "ANUBIS_IOT/PHONGNGU": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE"},
-    "ANUBIS_IOT/PHONGBEP": {"den": "OFF", "maylanh": "OFF", "quat": "OFF"},
+    "ANUBIS_IOT/PHONGBEP": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "buzzer": "OFF", "level": "normal"},
 }
+
+kitchen_window = deque(maxlen=6)
+fusion_state = {"level": "normal", "consecutive_high": 0, "silenced": False}
 
 
 def handle_command(topic: str, cmd: str) -> None:
+    if topic == "ANUBIS_IOT/EMERGENCY":
+        if cmd == "EVACUATE":
+            device_states["ANUBIS_IOT/PHONGBEP"]["quat"] = "ON"
+            device_states["ANUBIS_IOT/PHONGBEP"]["maylanh"] = "OFF"
+            device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "ON"
+            device_states["ANUBIS_IOT/PHONGKHACH"]["maylanh"] = "OFF"
+            device_states["ANUBIS_IOT/PHONGKHACH"]["cua"] = "OPEN"
+            device_states["ANUBIS_IOT/PHONGKHACH"]["rem"] = "OPEN"
+            device_states["ANUBIS_IOT/PHONGNGU"]["maylanh"] = "OFF"
+            device_states["ANUBIS_IOT/PHONGNGU"]["rem"] = "OPEN"
+            fusion_state["silenced"] = False
+            print("[EMERGENCY PLAYBOOK] Cross-room EVACUATE active!", flush=True)
+        elif cmd == "CLEAR":
+            device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "OFF"
+            fusion_state["silenced"] = True
+            print("[EMERGENCY PLAYBOOK] CLEAR received, buzzer silenced.", flush=True)
+        return
+
     st = device_states.get(topic)
     if st is None:
         return
@@ -48,6 +76,13 @@ def handle_command(topic: str, cmd: str) -> None:
         st["rem"] = "OPEN"
     elif cmd.startswith("DONGREM"):
         st["rem"] = "CLOSE"
+    elif cmd.startswith("MOCUA"):
+        st["cua"] = "OPEN"
+    elif cmd.startswith("DONGCUA"):
+        st["cua"] = "CLOSE"
+    elif cmd == "TATCOIPHONGBEP":
+        st["buzzer"] = "OFF"
+        fusion_state["silenced"] = True
     elif cmd == "AutoMode_ON":
         st["auto"] = True
     elif cmd == "AutoMode_OFF":
@@ -70,7 +105,45 @@ def on_message(client, userdata, msg):
     handle_command(msg.topic, payload)
 
 
-def generate_readings():
+def evaluate_fusion(temp: float, gas: int, flame: int, now: float):
+    kitchen_window.append((now, temp, gas))
+    gas_avg = sum(item[2] for item in kitchen_window) / len(kitchen_window)
+    if len(kitchen_window) >= 2:
+        dt = max(3.0, now - kitchen_window[0][0])
+        temp_rate = ((temp - kitchen_window[0][1]) * 60.0) / dt
+    else:
+        temp_rate = 0.0
+
+    consec = fusion_state["consecutive_high"] + 1 if gas_avg > 600 else 0
+    prev_level = fusion_state["level"]
+
+    if flame == 1:
+        level, reason = "critical", "Phat hien tia lua quang hoc (KY-026)"
+    elif gas_avg > 450 and temp > 45.0:
+        level, reason = "critical", "Hop nhat Gas > 450 ppm + Nhiet > 45C"
+    elif consec >= 3:
+        level, reason = "critical", "Gas TB > 600 ppm lien tiep 3 chu ky (9s)"
+    elif prev_level == "critical" and not (flame == 0 and gas_avg < 450 and temp < 42.0):
+        level, reason = "critical", "Giu canh bao Hysteresis (cho Gas < 450 & Nhiet < 42C)"
+    elif gas_avg > 600:
+        level, reason = "warning", f"Dang loc nhieu Gas > 600 ppm ({consec}/3)"
+    elif temp_rate >= 3.0:
+        level, reason = "warning", f"Nhiet do tang nhanh +{temp_rate:.1f}C/phut"
+    elif gas_avg >= 350:
+        level, reason = "warning", f"Canh bao som: Gas TB {round(gas_avg)} ppm"
+    elif temp >= 38.0:
+        level, reason = "warning", f"Canh bao som: Nhiet do {temp:.1f}C"
+    else:
+        level, reason = "normal", "Moi truong on dinh"
+        fusion_state["silenced"] = False
+
+    fusion_state["level"] = level
+    fusion_state["consecutive_high"] = min(10, consec)
+    device_states["ANUBIS_IOT/PHONGBEP"]["level"] = level
+    return round(gas_avg, 1), round(temp_rate, 2), level, reason, prev_level
+
+
+def generate_readings(now: float):
     khach = {
         "temp": round(random.uniform(27.0, 31.5), 1),
         "humi": round(random.uniform(60.0, 72.0), 1),
@@ -81,19 +154,61 @@ def generate_readings():
         "humi": round(random.uniform(62.0, 74.0), 1),
     }
     gas_alert = os.path.exists(TRIGGER_GAS_FILE)
+    flame = 1 if os.path.exists(TRIGGER_FLAME_FILE) else 0
+    bep_temp = round(random.uniform(45.5, 49.0), 1) if gas_alert else round(random.uniform(29.0, 34.5), 1)
+    bep_gas = random.randint(720, 860) if gas_alert else random.randint(220, 320)
+
+    gas_avg, temp_rate, level, reason, prev_level = evaluate_fusion(bep_temp, bep_gas, flame, now)
     bep = {
-        "temp": round(random.uniform(29.0, 34.5), 1),
+        "temp": bep_temp,
         "humi": round(random.uniform(55.0, 68.0), 1),
-        "gas": 750 if gas_alert else random.randint(220, 320),
+        "gas": bep_gas,
+        "gas_avg": gas_avg,
+        "temp_rate": temp_rate,
+        "flame": flame,
+        "level": level,
+        "reason": reason,
     }
-    return khach, ngu, bep
+    return khach, ngu, bep, prev_level
+
+
+def publish_cross_room_playbook(client):
+    # Offline-safe local protection
+    device_states["ANUBIS_IOT/PHONGBEP"]["quat"] = "ON"
+    device_states["ANUBIS_IOT/PHONGBEP"]["maylanh"] = "OFF"
+    if not fusion_state["silenced"]:
+        device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "ON"
+
+    if client.is_connected():
+        cmds = [
+            ("ANUBIS_IOT/PHONGBEP", "BATQUATPHONGBEP"),
+            ("ANUBIS_IOT/PHONGBEP", "TATMAYLANHPHONGBEP"),
+            ("ANUBIS_IOT/PHONGKHACH", "TATMAYLANHPHONGKHACH"),
+            ("ANUBIS_IOT/PHONGNGU", "TATMAYLANHPHONGNGU"),
+            ("ANUBIS_IOT/PHONGKHACH", "MOCUAPHONGKHACH"),
+            ("ANUBIS_IOT/PHONGKHACH", "MOREMPHONGKHACH"),
+            ("ANUBIS_IOT/PHONGNGU", "MOREMPHONGNGU"),
+            ("ANUBIS_IOT/EMERGENCY", "EVACUATE"),
+        ]
+        for topic, cmd in cmds:
+            client.publish(topic, cmd)
 
 
 def push_http(khach, ngu, bep):
     endpoints = [
         (f"{BASE_URL}/GetPhongKhach.php", {"temp": khach["temp"], "humi": khach["humi"]}),
         (f"{BASE_URL}/GetPhongNgu.php", {"temp": ngu["temp"], "humi": ngu["humi"]}),
-        (f"{BASE_URL}/GetPhongBep.php", {"temp": bep["temp"], "humi": bep["humi"], "gas": bep["gas"]}),
+        (
+            f"{BASE_URL}/GetPhongBep.php",
+            {
+                "temp": bep["temp"],
+                "humi": bep["humi"],
+                "gas": bep["gas"],
+                "gas_avg": bep["gas_avg"],
+                "temp_rate": bep["temp_rate"],
+                "flame": bep["flame"],
+            },
+        ),
     ]
     for url, params in endpoints:
         try:
@@ -106,7 +221,7 @@ def push_http(khach, ngu, bep):
 
 def main():
     global BASE_URL
-    parser = argparse.ArgumentParser(description="ESP32 3-room SmartHome MQTT & HTTP Simulator")
+    parser = argparse.ArgumentParser(description="ESP32 3-room SmartHome MQTT & HTTP Simulator (Sensor Fusion + Playbook)")
     parser.add_argument("--local", action="store_true", help="Send HTTP telemetry to http://localhost/webIOT instead of https://iot.anubis.id.vn")
     args = parser.parse_args()
     if args.local:
@@ -132,15 +247,19 @@ def main():
         while True:
             now = time.time()
             if now - last_pub >= PUBLISH_INTERVAL:
-                khach, ngu, bep = generate_readings()
+                khach, ngu, bep, prev_level = generate_readings(now)
+                if bep["level"] == "critical" and prev_level != "critical":
+                    publish_cross_room_playbook(client)
+                elif bep["level"] == "normal" and prev_level == "critical":
+                    device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "OFF"
+                    if client.is_connected():
+                        client.publish("ANUBIS_IOT/EMERGENCY", "CLEAR")
+
                 if client.is_connected():
                     client.publish("ANUBIS_IOT/PHONGKHACH", json.dumps(khach))
                     client.publish("ANUBIS_IOT/PHONGNGU", json.dumps(ngu))
                     client.publish("ANUBIS_IOT/PHONGBEP", json.dumps(bep))
-                    print(
-                        f"[PUB] Khach={khach} | Ngu={ngu} | Bep={bep}",
-                        flush=True,
-                    )
+                    print(f"[PUB] Khach={khach} | Ngu={ngu} | Bep={bep}", flush=True)
                 last_pub = now
 
                 if now - last_http >= HTTP_INTERVAL:

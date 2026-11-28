@@ -131,3 +131,21 @@ INSERT INTO lichsuhoatdong (id_thietbi, username, hanhdong, thoigian) VALUES
   (10,'admin','Bật đèn',datetime('now','+7 hours','-12 minutes')),
   (17,'admin','Bật quạt',datetime('now','+7 hours','-10 minutes')),
   (8,'user','Tắt máy lạnh',datetime('now','+7 hours','-5 minutes'));
+
+CREATE TABLE IF NOT EXISTS safety_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  level TEXT NOT NULL DEFAULT 'normal',
+  reason TEXT NOT NULL DEFAULT 'Môi trường ổn định',
+  gas REAL NOT NULL DEFAULT 248,
+  gas_avg REAL NOT NULL DEFAULT 248,
+  temp REAL NOT NULL DEFAULT 31.2,
+  temp_rate REAL NOT NULL DEFAULT 0,
+  flame INTEGER NOT NULL DEFAULT 0,
+  consecutive_high INTEGER NOT NULL DEFAULT 0,
+  playbook_active INTEGER NOT NULL DEFAULT 0,
+  silenced INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+  updated_by TEXT NOT NULL DEFAULT 'system'
+);
+
+INSERT OR IGNORE INTO safety_state (id) VALUES (1);

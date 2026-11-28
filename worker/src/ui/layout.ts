@@ -1,4 +1,4 @@
-import type { SessionUser } from "../types";
+import type { SafetyStateRow, SessionUser } from "../types";
 import { APP_CSS } from "./styles";
 
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
@@ -56,13 +56,33 @@ interface LayoutOptions {
   title: string;
   activeNav: "overview" | "living-room" | "bedroom" | "kitchen" | "admin";
   user: SessionUser;
+  safetyState?: SafetyStateRow;
   extraHead?: string;
   body: string;
   scripts?: string;
 }
 
 export function renderShell(opts: LayoutOptions): string {
-  const { title, activeNav, user, extraHead = "", body, scripts = "" } = opts;
+  const { title, activeNav, user, safetyState, extraHead = "", body, scripts = "" } = opts;
+  const initSafety: SafetyStateRow = safetyState ?? {
+    id: 1,
+    level: "normal",
+    reason: "Môi trường ổn định",
+    gas: 248,
+    gas_avg: 248,
+    temp: 31.2,
+    temp_rate: 0,
+    flame: 0,
+    consecutive_high: 0,
+    playbook_active: 0,
+    silenced: 0,
+    updated_at: "",
+    updated_by: "system",
+  };
+  const bannerCls = initSafety.level === "critical" ? "critical" : initSafety.level === "warning" ? "warning" : "";
+  const badgeText = initSafety.level === "critical" ? "KHẨN CẤP CHÁY · RÒ RỈ GAS" : "CẢNH BÁO SỚM (PRE-ALARM)";
+  const chipCls = initSafety.playbook_active ? "playbook-chip chip-done" : "playbook-chip";
+
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -75,6 +95,7 @@ export function renderShell(opts: LayoutOptions): string {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
   ${extraHead}
   <style>${APP_CSS}</style>
 </head>
@@ -103,6 +124,33 @@ export function renderShell(opts: LayoutOptions): string {
     </div>
   </header>
 
+  <section id="global-alarm-banner" class="global-alarm ${bannerCls}" role="alert" aria-live="assertive">
+    <div class="global-alarm-inner">
+      <div style="display:flex;align-items:flex-start;gap:12px;min-width:260px;flex:1;">
+        <span style="margin-top:2px;flex-shrink:0;">${ICONS.alert}</span>
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="global-alarm-badge" class="pill ${initSafety.level === "critical" ? "danger" : "warning"}" style="font-size:11.5px;padding:2px 8px;">${badgeText}</span>
+            <strong id="global-alarm-title" style="font-size:14.5px;">${escHtml(initSafety.reason)}</strong>
+          </div>
+          <div id="global-alarm-metrics" class="mono" style="font-size:12.5px;opacity:0.92;margin-top:4px;">
+            Gas TB: ${Math.round(initSafety.gas_avg)} ppm | Nhiệt: ${Number(initSafety.temp).toFixed(1)}°C | ΔT/Δt: ${initSafety.temp_rate >= 0 ? "+" : ""}${Number(initSafety.temp_rate).toFixed(1)}°C/p | KY-026: ${initSafety.flame ? "CÓ LỬA" : "An toàn"}
+          </div>
+          <div class="playbook-chips" id="global-playbook-chips">
+            <span id="pb-chip-fan" class="${chipCls}">Quạt hút Bếp: ${initSafety.playbook_active ? "BẬT" : "Chờ"}</span>
+            <span id="pb-chip-ac" class="${chipCls}">Máy lạnh 3 phòng: ${initSafety.playbook_active ? "ĐÃ NGẮT" : "Chờ"}</span>
+            <span id="pb-chip-exit" class="${chipCls}">Cửa chính &amp; Rèm thoát hiểm: ${initSafety.playbook_active ? "ĐÃ MỞ" : "Chờ"}</span>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        ${activeNav !== "kitchen" ? `<a href="/rooms/kitchen" class="btn btn-sm">Mở Phòng Bếp</a>` : ""}
+        <button type="button" id="global-evacuate-btn" class="btn btn-sm btn-danger-solid">Kích hoạt sơ tán</button>
+        <button type="button" id="global-ack-btn" class="btn btn-sm btn-success">Tắt còi &amp; xác nhận an toàn</button>
+      </div>
+    </div>
+  </section>
+
   <main class="container">${body}</main>
 
   <footer class="footer">
@@ -123,11 +171,11 @@ export function renderShell(opts: LayoutOptions): string {
         el.className = 'toast ' + (kind || '');
         el.textContent = msg;
         rack.appendChild(el);
-        setTimeout(() => { el.remove(); }, 3200);
+        setTimeout(() => { el.remove(); }, 3400);
       }
     };
 
-    (function initHeader() {
+    (function initGlobalHub() {
       function tickClock() {
         const el = document.getElementById('clock-display');
         if (el) el.textContent = new Date().toLocaleString('vi-VN', { hour12: false });
@@ -160,6 +208,358 @@ export function renderShell(opts: LayoutOptions): string {
         await fetch('/api/auth/logout', { method: 'POST' });
         location.href = '/login';
       });
+
+      // ===== Shared Global MQTT WSS Client =====
+      const topicSubs = new Map();
+      const statusListeners = new Set();
+      let mqttClient = null;
+      let mqttConnected = false;
+      let statusState = { ok: false, text: 'Đang kết nối MQTT...' };
+
+      function emitStatus(ok, text) {
+        statusState = { ok, text };
+        statusListeners.forEach((fn) => {
+          try { fn(ok, text); } catch {}
+        });
+      }
+
+      window.SMARTHOME_MQTT = {
+        subscribeTopic(topic, handler) {
+          if (!topicSubs.has(topic)) topicSubs.set(topic, new Set());
+          topicSubs.get(topic).add(handler);
+          if (mqttClient && mqttConnected) {
+            try { mqttClient.subscribe(topic); } catch {}
+          }
+          return () => topicSubs.get(topic)?.delete(handler);
+        },
+        publish(topic, payload) {
+          if (mqttClient && mqttConnected && typeof Paho !== 'undefined') {
+            try {
+              const m = new Paho.MQTT.Message(payload);
+              m.destinationName = topic;
+              mqttClient.send(m);
+              return true;
+            } catch {}
+          }
+          return false;
+        },
+        onStatus(fn) {
+          statusListeners.add(fn);
+          try { fn(statusState.ok, statusState.text); } catch {}
+          return () => statusListeners.delete(fn);
+        },
+        isConnected() { return mqttConnected; },
+        getStatus() { return statusState; }
+      };
+
+      // ===== Global Sensor Fusion & Emergency Playbook State =====
+      let currentState = ${JSON.stringify(initSafety)};
+      const kitchenSamples = [];
+      let alertPostInFlight = false;
+      let lastAlertPostAt = 0;
+
+      function playSirenPulse() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(760, ctx.currentTime);
+          osc.frequency.setValueAtTime(980, ctx.currentTime + 0.14);
+          gain.gain.value = 0.06;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.30);
+        } catch {}
+      }
+
+      setInterval(() => {
+        if (currentState && currentState.level === 'critical' && !currentState.silenced) {
+          playSirenPulse();
+        }
+      }, 2500);
+
+      function renderGlobalBanner(st) {
+        currentState = st;
+        const banner = document.getElementById('global-alarm-banner');
+        const badge = document.getElementById('global-alarm-badge');
+        const titleEl = document.getElementById('global-alarm-title');
+        const metricsEl = document.getElementById('global-alarm-metrics');
+        const chipFan = document.getElementById('pb-chip-fan');
+        const chipAc = document.getElementById('pb-chip-ac');
+        const chipExit = document.getElementById('pb-chip-exit');
+
+        if (banner) {
+          banner.className = 'global-alarm' + (st.level === 'critical' ? ' critical' : st.level === 'warning' ? ' warning' : '');
+        }
+        if (badge) {
+          badge.className = 'pill ' + (st.level === 'critical' ? 'danger' : 'warning');
+          badge.textContent = st.level === 'critical' ? 'KHẨN CẤP CHÁY · RÒ RỈ GAS' : 'CẢNH BÁO SỚM (PRE-ALARM)';
+        }
+        if (titleEl) titleEl.textContent = st.reason || 'Cảnh báo an toàn';
+        if (metricsEl) {
+          const dt = Number(st.temp_rate || 0);
+          metricsEl.textContent =
+            'Gas TB: ' + Math.round(st.gas_avg || 0) + ' ppm | ' +
+            'Nhiệt: ' + Number(st.temp || 0).toFixed(1) + '°C | ' +
+            'ΔT/Δt: ' + (dt >= 0 ? '+' : '') + dt.toFixed(1) + '°C/p | ' +
+            'KY-026: ' + (st.flame ? 'CÓ LỬA' : 'An toàn');
+        }
+        const pb = Boolean(st.playbook_active);
+        if (chipFan) {
+          chipFan.className = pb ? 'playbook-chip chip-done' : 'playbook-chip';
+          chipFan.textContent = 'Quạt hút Bếp: ' + (pb ? 'BẬT' : 'Chờ');
+        }
+        if (chipAc) {
+          chipAc.className = pb ? 'playbook-chip chip-done' : 'playbook-chip';
+          chipAc.textContent = 'Máy lạnh 3 phòng: ' + (pb ? 'ĐÃ NGẮT' : 'Chờ');
+        }
+        if (chipExit) {
+          chipExit.className = pb ? 'playbook-chip chip-done' : 'playbook-chip';
+          chipExit.textContent = 'Cửa chính & Rèm thoát hiểm: ' + (pb ? 'ĐÃ MỞ' : 'Chờ');
+        }
+        window.dispatchEvent(new CustomEvent('smarthome:safety-update', { detail: st }));
+      }
+
+      function computeFusionSample(raw) {
+        const now = Date.now();
+        const gas = Number(raw.gas ?? currentState.gas ?? 248);
+        const temp = Number(raw.temp ?? currentState.temp ?? 31.2);
+        const flame = Number(raw.flame) === 1 ? 1 : 0;
+
+        kitchenSamples.push({ gas, temp, ts: now });
+        if (kitchenSamples.length > 6) kitchenSamples.shift();
+
+        const computedAvg = kitchenSamples.reduce((acc, s) => acc + s.gas, 0) / kitchenSamples.length;
+        const gasAvg = Number.isFinite(Number(raw.gas_avg)) ? Number(raw.gas_avg) : computedAvg;
+
+        let computedRate = 0;
+        if (kitchenSamples.length >= 2) {
+          const oldest = kitchenSamples[0];
+          const dtMs = Math.max(3000, now - oldest.ts);
+          computedRate = ((temp - oldest.temp) * 60000) / dtMs;
+        }
+        const tempRate = Number.isFinite(Number(raw.temp_rate)) ? Number(raw.temp_rate) : computedRate;
+
+        const nextHigh = gasAvg > 600 ? Math.min(10, (currentState.consecutive_high || 0) + 1) : 0;
+        let level = 'normal';
+        let reason = 'Môi trường ổn định (Gas < 350 ppm, Nhiệt < 38°C)';
+
+        if (typeof raw.level === 'string' && (raw.level === 'normal' || raw.level === 'warning' || raw.level === 'critical') && raw.reason) {
+          level = raw.level;
+          reason = raw.reason;
+        } else if (flame === 1) {
+          level = 'critical';
+          reason = 'Phát hiện tia lửa quang học (KY-026)';
+        } else if (gasAvg > 450 && temp > 45) {
+          level = 'critical';
+          reason = 'Hợp nhất Gas > 450 ppm + Nhiệt độ > 45°C';
+        } else if (nextHigh >= 3) {
+          level = 'critical';
+          reason = 'Gas trung bình > 600 ppm liên tiếp 3 chu kỳ (9s)';
+        } else if (currentState.level === 'critical' && !(flame === 0 && gasAvg < 450 && temp < 42)) {
+          level = 'critical';
+          reason = 'Giữ cảnh báo Hysteresis (chờ Gas < 450 ppm & Nhiệt < 42°C)';
+        } else if (gasAvg > 600) {
+          level = 'warning';
+          reason = 'Đang lọc nhiễu Gas > 600 ppm (chu kỳ ' + nextHigh + '/3)';
+        } else if (tempRate >= 3.0) {
+          level = 'warning';
+          reason = 'Nhiệt độ tăng nhanh +' + tempRate.toFixed(1) + '°C/phút';
+        } else if (gasAvg >= 350) {
+          level = 'warning';
+          reason = 'Cảnh báo sớm: Gas trung bình ' + Math.round(gasAvg) + ' ppm (350–600)';
+        } else if (temp >= 38) {
+          level = 'warning';
+          reason = 'Cảnh báo sớm: Nhiệt độ bếp ' + temp.toFixed(1) + '°C';
+        }
+
+        return {
+          ...currentState,
+          level,
+          reason,
+          gas,
+          gas_avg: Number(gasAvg.toFixed(1)),
+          temp,
+          temp_rate: Number(tempRate.toFixed(2)),
+          flame,
+          consecutive_high: nextHigh,
+        };
+      }
+
+      async function ingestKitchenTelemetry(raw, forceSync) {
+        const nextSt = computeFusionSample(raw);
+        const levelChanged = nextSt.level !== currentState.level;
+        renderGlobalBanner(nextSt);
+
+        const now = Date.now();
+        if (!forceSync && !levelChanged && nextSt.level === 'normal') return nextSt;
+        if (alertPostInFlight || (!forceSync && !levelChanged && now - lastAlertPostAt < 4000)) return nextSt;
+
+        alertPostInFlight = true;
+        lastAlertPostAt = now;
+        try {
+          const res = await fetch('/api/alerts/gas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              gas: nextSt.gas,
+              gas_avg: nextSt.gas_avg,
+              temp: nextSt.temp,
+              temp_rate: nextSt.temp_rate,
+              flame: nextSt.flame,
+              level: nextSt.level,
+              reason: nextSt.reason,
+              consecutive_high: nextSt.consecutive_high,
+              auto_playbook: true
+            })
+          });
+          const data = await res.json();
+          if (data && data.state) renderGlobalBanner(data.state);
+          if (data && Array.isArray(data.commands) && data.commands.length > 0) {
+            data.commands.forEach((c) => window.SMARTHOME_MQTT.publish(c.topic, c.cmd));
+            window.dispatchEvent(new CustomEvent('smarthome:playbook-applied', { detail: data.state }));
+            window.SMARTHOME.toast('ĐÃ KÍCH HOẠT PLAYBOOK SƠ TÁN LIÊN PHÒNG!', 'error');
+          }
+        } catch {} finally {
+          alertPostInFlight = false;
+        }
+        return currentState;
+      }
+
+      async function triggerEvacuate(reason) {
+        try {
+          const res = await fetch('/api/emergency/evacuate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: reason || 'Kích hoạt sơ tán khẩn cấp từ bảng điều khiển' })
+          });
+          const data = await res.json();
+          if (data && data.state) renderGlobalBanner(data.state);
+          if (data && Array.isArray(data.commands)) {
+            data.commands.forEach((c) => window.SMARTHOME_MQTT.publish(c.topic, c.cmd));
+          }
+          window.dispatchEvent(new CustomEvent('smarthome:playbook-applied', { detail: data.state }));
+          window.SMARTHOME.toast('Đã kích hoạt sơ tán & đồng bộ thiết bị 3 phòng!', 'error');
+        } catch {
+          window.SMARTHOME.toast('Không thể kích hoạt sơ tán', 'error');
+        }
+      }
+
+      async function acknowledgeEmergency(action) {
+        try {
+          const res = await fetch('/api/emergency/ack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: action || 'reset' })
+          });
+          const data = await res.json();
+          kitchenSamples.length = 0;
+          if (data && data.state) renderGlobalBanner(data.state);
+          if (data && Array.isArray(data.commands)) {
+            data.commands.forEach((c) => window.SMARTHOME_MQTT.publish(c.topic, c.cmd));
+          }
+          window.dispatchEvent(new CustomEvent('smarthome:safety-reset', { detail: data.state }));
+          window.SMARTHOME.toast('Đã tắt còi & xác nhận an toàn hệ thống', 'ok');
+        } catch {
+          window.SMARTHOME.toast('Lỗi xác nhận an toàn', 'error');
+        }
+      }
+
+      window.SMARTHOME_SAFETY = {
+        getState: () => currentState,
+        ingestKitchenTelemetry,
+        triggerEvacuate,
+        acknowledgeEmergency,
+        resetLocalBuffer: () => { kitchenSamples.length = 0; }
+      };
+
+      document.getElementById('global-evacuate-btn')?.addEventListener('click', () => triggerEvacuate());
+      document.getElementById('global-ack-btn')?.addEventListener('click', () => acknowledgeEmergency('reset'));
+
+      // ===== Connect Shared MQTT WSS Hub =====
+      function connectSharedMqtt() {
+        if (typeof Paho === 'undefined') {
+          emitStatus(false, 'Live Demo (Offline MQTT)');
+          return;
+        }
+        try {
+          mqttClient = new Paho.MQTT.Client('wss://broker.emqx.io:8084/mqtt', 'anubis-hub-' + Math.random().toString(16).slice(2, 10));
+          mqttClient.onConnectionLost = () => {
+            mqttConnected = false;
+            emitStatus(false, 'MQTT mất kết nối');
+          };
+          mqttClient.onMessageArrived = (msg) => {
+            const topic = msg.destinationName;
+            const payload = msg.payloadString;
+            if (topic === 'ANUBIS_IOT/PHONGBEP' && payload.trim().startsWith('{')) {
+              try {
+                const parsed = JSON.parse(payload);
+                if (parsed && typeof parsed === 'object') {
+                  ingestKitchenTelemetry(parsed, false);
+                }
+              } catch {}
+            } else if (topic === 'ANUBIS_IOT/EMERGENCY') {
+              if (payload === 'EVACUATE') {
+                fetch('/api/safety/state').then((r) => r.json()).then((d) => {
+                  if (d && d.ok && d.state) {
+                    renderGlobalBanner(d.state);
+                    window.dispatchEvent(new CustomEvent('smarthome:playbook-applied', { detail: d.state }));
+                  }
+                }).catch(() => {});
+              } else if (payload === 'CLEAR') {
+                kitchenSamples.length = 0;
+                fetch('/api/safety/state').then((r) => r.json()).then((d) => {
+                  if (d && d.ok && d.state) renderGlobalBanner(d.state);
+                }).catch(() => {});
+              }
+            }
+            const handlers = topicSubs.get(topic);
+            if (handlers) {
+              handlers.forEach((fn) => {
+                try { fn(payload, topic); } catch {}
+              });
+            }
+          };
+          mqttClient.connect({
+            useSSL: true,
+            timeout: 5,
+            onSuccess: () => {
+              mqttConnected = true;
+              mqttClient.subscribe('ANUBIS_IOT/PHONGBEP');
+              mqttClient.subscribe('ANUBIS_IOT/EMERGENCY');
+              topicSubs.forEach((_, t) => {
+                try { mqttClient.subscribe(t); } catch {}
+              });
+              emitStatus(true, 'EMQX Connected');
+            },
+            onFailure: () => {
+              emitStatus(false, 'Demo Mode (EMQX blocked)');
+            }
+          });
+        } catch {
+          emitStatus(false, 'Demo Mode');
+        }
+      }
+      connectSharedMqtt();
+
+      // Fallback D1 poll every 8s to keep cross-tab safety banner synced even when MQTT WSS is blocked
+      setInterval(async () => {
+        try {
+          const res = await fetch('/api/safety/state');
+          const data = await res.json();
+          if (data && data.ok && data.state) {
+            const wasPlaybook = Boolean(currentState.playbook_active);
+            renderGlobalBanner(data.state);
+            if (!wasPlaybook && data.state.playbook_active) {
+              window.dispatchEvent(new CustomEvent('smarthome:playbook-applied', { detail: data.state }));
+            }
+          }
+        } catch {}
+      }, 8000);
     })();
   </script>
   ${scripts}

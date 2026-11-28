@@ -40,6 +40,24 @@ export interface ActivityLogRow {
   tenthietbi?: string;
 }
 
+export type SafetyLevel = "normal" | "warning" | "critical";
+
+export interface SafetyStateRow {
+  id: number;
+  level: SafetyLevel;
+  reason: string;
+  gas: number;
+  gas_avg: number;
+  temp: number;
+  temp_rate: number;
+  flame: number;
+  consecutive_high: number;
+  playbook_active: number;
+  silenced: number;
+  updated_at: string;
+  updated_by: string;
+}
+
 export type AppVariables = {
   user: SessionUser | null;
 };

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { ActivityLogRow, AppVariables, DeviceRow, Env, SensorPoint } from "./types";
 import { ensureDemoAccounts, sessionMiddleware } from "./auth";
 import { api } from "./routes/api";
+import { getSafetyState } from "./safety";
 import { FAVICON_SVG } from "./ui/layout";
 import { renderAdminPage, renderLoginPage, renderOverviewPage, renderRoomPage, type RoomOverviewData } from "./ui/pages";
 
@@ -83,16 +84,19 @@ app.get("/", async (c) => {
     })
   );
 
-  const logsRes = await c.env.DB.prepare(
-    `SELECT l.lichsu_id, l.id_thietbi, l.username, l.hanhdong, l.thoigian, p.tenphong, t.tenthietbi
-     FROM lichsuhoatdong l
-     JOIN thietbi t ON l.id_thietbi = t.id_thietbi
-     JOIN phong p ON t.phong_id = p.id_phong
-     ORDER BY l.thoigian DESC, l.lichsu_id DESC
-     LIMIT 8`
-  ).all<ActivityLogRow>();
+  const [logsRes, safetyState] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT l.lichsu_id, l.id_thietbi, l.username, l.hanhdong, l.thoigian, p.tenphong, t.tenthietbi
+       FROM lichsuhoatdong l
+       JOIN thietbi t ON l.id_thietbi = t.id_thietbi
+       JOIN phong p ON t.phong_id = p.id_phong
+       ORDER BY l.thoigian DESC, l.lichsu_id DESC
+       LIMIT 8`
+    ).all<ActivityLogRow>(),
+    getSafetyState(c.env.DB),
+  ]);
 
-  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? []));
+  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? [], safetyState));
 });
 
 app.get("/rooms/:slug", async (c) => {
@@ -106,11 +110,14 @@ app.get("/rooms/:slug", async (c) => {
 
   if (!room) return c.redirect("/");
 
-  const devicesRes = await c.env.DB.prepare(
-    "SELECT id_thietbi, tenthietbi, trangthai, phong_id, type_id FROM thietbi WHERE phong_id = ? ORDER BY id_thietbi ASC"
-  )
-    .bind(room.id_phong)
-    .all<DeviceRow>();
+  const [devicesRes, safetyState] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT id_thietbi, tenthietbi, trangthai, phong_id, type_id FROM thietbi WHERE phong_id = ? ORDER BY id_thietbi ASC"
+    )
+      .bind(room.id_phong)
+      .all<DeviceRow>(),
+    getSafetyState(c.env.DB),
+  ]);
 
   const sensors: Record<string, number | null> = { NhietDo: null, DoAm: null, Gas: null };
   const history: Record<string, SensorPoint[]> = {};
@@ -138,15 +145,17 @@ app.get("/rooms/:slug", async (c) => {
       devices: devicesRes.results ?? [],
       sensors,
       history,
+      safetyState,
     })
   );
 });
 
-app.get("/admin", (c) => {
+app.get("/admin", async (c) => {
   const user = c.get("user");
   if (!user) return c.redirect("/login");
   if (user.loai_tk !== 1) return c.redirect("/");
-  return c.html(renderAdminPage(user));
+  const safetyState = await getSafetyState(c.env.DB);
+  return c.html(renderAdminPage(user, safetyState));
 });
 
 export default app;

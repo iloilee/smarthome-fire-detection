@@ -1,5 +1,14 @@
 import { Hono } from "hono";
-import type { ActivityLogRow, AppVariables, DeviceRow, Env, SensorPoint } from "../types";
+import type { ActivityLogRow, AppVariables, DeviceRow, Env, SafetyLevel, SensorPoint } from "../types";
+import {
+  acknowledgeSafety,
+  CLEAR_MQTT_COMMANDS,
+  EMERGENCY_MQTT_COMMANDS,
+  evaluateSensorFusion,
+  executeEmergencyPlaybook,
+  getSafetyState,
+  saveSafetyState,
+} from "../safety";
 import {
   clearSessionCookie,
   ensureDemoAccounts,
@@ -274,30 +283,177 @@ api.post("/api/door/verify", requireApiAuth, async (c) => {
   return c.json({ success: false, message: "Mật khẩu cửa không đúng." });
 });
 
+api.get("/api/safety/state", requireApiAuth, async (c) => {
+  const state = await getSafetyState(c.env.DB);
+  return c.json({ ok: true, state });
+});
+
 api.post("/api/alerts/gas", requireApiAuth, async (c) => {
-  const body = await c.req.json<{ gas?: number }>().catch(() => ({} as { gas?: number }));
-  const gas = Number(body.gas ?? 0);
-  if (!Number.isFinite(gas) || gas <= 600) {
-    return c.json({ ok: true, alerted: false });
+  const body = await c.req
+    .json<{
+      gas?: number;
+      gas_avg?: number;
+      temp?: number;
+      temp_rate?: number;
+      flame?: number;
+      level?: SafetyLevel;
+      reason?: string;
+      consecutive_high?: number;
+      auto_playbook?: boolean;
+    }>()
+    .catch(() => ({} as Record<string, unknown>));
+
+  const prev = await getSafetyState(c.env.DB);
+  const gas = Number.isFinite(Number(body.gas)) ? Number(body.gas) : prev.gas;
+  const gasAvg = Number.isFinite(Number(body.gas_avg)) ? Number(body.gas_avg) : gas;
+  const temp = Number.isFinite(Number(body.temp)) ? Number(body.temp) : prev.temp;
+  const tempRate = Number.isFinite(Number(body.temp_rate)) ? Number(body.temp_rate) : 0;
+  const flame = Number(body.flame) === 1 ? 1 : 0;
+
+  let evalRes = evaluateSensorFusion({
+    gas,
+    gasAvg,
+    temp,
+    tempRate,
+    flame,
+    prevLevel: prev.level,
+    prevConsecutiveHigh: prev.consecutive_high,
+  });
+
+  if (
+    typeof body.level === "string" &&
+    (body.level === "normal" || body.level === "warning" || body.level === "critical") &&
+    typeof body.reason === "string" &&
+    body.reason.trim().length > 0
+  ) {
+    // Allow pre-computed fusion telemetry only when consistent with non-critical noise guard
+    if (body.level === "critical" && evalRes.level !== "critical" && prev.consecutive_high + 1 < 3 && flame === 0 && !(gasAvg > 450 && temp > 45)) {
+      // Keep strict server-side false-alarm filtering
+    } else {
+      evalRes = {
+        level: body.level,
+        reason: body.reason.trim(),
+        consecutiveHigh: Number.isFinite(Number(body.consecutive_high)) ? Number(body.consecutive_high) : evalRes.consecutiveHigh,
+      };
+    }
   }
 
   const user = c.get("user")!;
-  const recent = await c.env.DB.prepare(
-    `SELECT lichsu_id FROM lichsuhoatdong
-     WHERE id_thietbi = 5 AND hanhdong LIKE 'Cảnh báo rò rỉ gas%'
-       AND thoigian >= datetime('now', '+7 hours', '-60 seconds')
-     LIMIT 1`
-  ).first();
+  let state = await saveSafetyState(c.env.DB, {
+    level: evalRes.level,
+    reason: evalRes.reason,
+    gas,
+    gasAvg,
+    temp,
+    tempRate,
+    flame,
+    consecutiveHigh: evalRes.consecutiveHigh,
+    playbookActive: evalRes.level === "normal" ? 0 : prev.playbook_active,
+    silenced: evalRes.level === "normal" ? 0 : prev.silenced,
+    updatedBy: user.username,
+  });
 
-  if (!recent) {
-    await c.env.DB.prepare(
-      `INSERT INTO lichsuhoatdong (id_thietbi, username, hanhdong, thoigian) VALUES (5, ?, ?, ${vnNowSql()})`
-    )
-      .bind(user.username, `Cảnh báo rò rỉ gas (${Math.round(gas)} ppm)`)
-      .run();
+  if (evalRes.level === "critical") {
+    const recent = await c.env.DB.prepare(
+      `SELECT lichsu_id FROM lichsuhoatdong
+       WHERE id_thietbi = 5 AND (hanhdong LIKE 'Cảnh báo khẩn cấp%' OR hanhdong LIKE 'Cảnh báo rò rỉ gas%')
+         AND thoigian >= datetime('now', '+7 hours', '-60 seconds')
+       LIMIT 1`
+    ).first();
+
+    if (!recent) {
+      await c.env.DB.prepare(
+        `INSERT INTO lichsuhoatdong (id_thietbi, username, hanhdong, thoigian) VALUES (5, ?, ?, ${vnNowSql()})`
+      )
+        .bind(
+          user.username,
+          `Cảnh báo khẩn cấp (${Math.round(gasAvg)} ppm, ΔT ${tempRate >= 0 ? "+" : ""}${tempRate.toFixed(1)}°C/p): ${evalRes.reason}`
+        )
+        .run();
+    }
+
+    let playbookExecuted = false;
+    if (body.auto_playbook !== false && prev.playbook_active === 0) {
+      const pb = await executeEmergencyPlaybook(c.env.DB, user.username, evalRes.reason);
+      playbookExecuted = pb.executed;
+      state = pb.state;
+    }
+
+    return c.json({
+      ok: true,
+      alerted: !recent,
+      level: evalRes.level,
+      reason: evalRes.reason,
+      playbookExecuted,
+      commands: playbookExecuted ? EMERGENCY_MQTT_COMMANDS : [],
+      state,
+    });
   }
 
-  return c.json({ ok: true, alerted: !recent, gas });
+  if (evalRes.level === "warning") {
+    const recentWarn = await c.env.DB.prepare(
+      `SELECT lichsu_id FROM lichsuhoatdong
+       WHERE id_thietbi = 5 AND hanhdong LIKE 'Cảnh báo sớm%'
+         AND thoigian >= datetime('now', '+7 hours', '-60 seconds')
+       LIMIT 1`
+    ).first();
+
+    if (!recentWarn) {
+      await c.env.DB.prepare(
+        `INSERT INTO lichsuhoatdong (id_thietbi, username, hanhdong, thoigian) VALUES (5, ?, ?, ${vnNowSql()})`
+      )
+        .bind(user.username, `Cảnh báo sớm (${Math.round(gasAvg)} ppm): ${evalRes.reason}`)
+        .run();
+    }
+
+    return c.json({
+      ok: true,
+      alerted: !recentWarn,
+      level: evalRes.level,
+      reason: evalRes.reason,
+      playbookExecuted: false,
+      commands: [],
+      state,
+    });
+  }
+
+  return c.json({
+    ok: true,
+    alerted: false,
+    level: evalRes.level,
+    reason: evalRes.reason,
+    playbookExecuted: false,
+    commands: [],
+    state,
+  });
+});
+
+api.post("/api/emergency/evacuate", requireApiAuth, async (c) => {
+  const body = await c.req.json<{ reason?: string }>().catch(() => ({} as { reason?: string }));
+  const reason = (body.reason ?? "").trim() || "Kích hoạt sơ tán khẩn cấp thủ công";
+  const user = c.get("user")!;
+  const prev = await getSafetyState(c.env.DB);
+  await saveSafetyState(c.env.DB, {
+    level: "critical",
+    reason,
+    gas: prev.gas,
+    gasAvg: prev.gas_avg,
+    temp: prev.temp,
+    tempRate: prev.temp_rate,
+    flame: prev.flame,
+    consecutiveHigh: Math.max(3, prev.consecutive_high),
+    updatedBy: user.username,
+  });
+  const pb = await executeEmergencyPlaybook(c.env.DB, user.username, reason);
+  return c.json({ ok: true, commands: pb.commands, state: pb.state });
+});
+
+api.post("/api/emergency/ack", requireApiAuth, async (c) => {
+  const body = await c.req.json<{ action?: string }>().catch(() => ({} as { action?: string }));
+  const action = body.action === "silence" ? "silence" : "reset";
+  const user = c.get("user")!;
+  const res = await acknowledgeSafety(c.env.DB, user.username, action);
+  return c.json({ ok: res.ok, commands: res.commands ?? CLEAR_MQTT_COMMANDS, state: res.state });
 });
 
 // ==================== ADMIN APIs ====================
@@ -552,27 +708,97 @@ api.get("/GetPhongNgu.php", async (c) => {
 });
 
 api.get("/GetPhongBep.php", async (c) => {
-  const temp = c.req.query("temp");
-  const humi = c.req.query("humi");
-  const gas = c.req.query("gas");
+  const tempQ = c.req.query("temp");
+  const humiQ = c.req.query("humi");
+  const gasQ = c.req.query("gas");
+  const gasAvgQ = c.req.query("gas_avg");
+  const tempRateQ = c.req.query("temp_rate");
+  const flameQ = c.req.query("flame");
+
   const stmts: D1PreparedStatement[] = [];
-  if (temp !== undefined && Number.isFinite(Number(temp))) {
+  if (tempQ !== undefined && Number.isFinite(Number(tempQ))) {
     stmts.push(
-      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (12, 'NhietDo', ?, ${vnNowSql()})`).bind(Number(temp))
+      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (12, 'NhietDo', ?, ${vnNowSql()})`).bind(Number(tempQ))
     );
   }
-  if (humi !== undefined && Number.isFinite(Number(humi))) {
+  if (humiQ !== undefined && Number.isFinite(Number(humiQ))) {
     stmts.push(
-      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (12, 'DoAm', ?, ${vnNowSql()})`).bind(Number(humi))
+      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (12, 'DoAm', ?, ${vnNowSql()})`).bind(Number(humiQ))
     );
   }
-  if (gas !== undefined && Number.isFinite(Number(gas))) {
+  if (gasQ !== undefined && Number.isFinite(Number(gasQ))) {
     stmts.push(
-      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (5, 'Gas', ?, ${vnNowSql()})`).bind(Number(gas))
+      c.env.DB.prepare(`INSERT INTO dulieuthuthap (id_thietbi, loaidulieu, giatri, thoigian) VALUES (5, 'Gas', ?, ${vnNowSql()})`).bind(Number(gasQ))
     );
   }
   if (stmts.length > 0) await c.env.DB.batch(stmts);
-  return c.text("✅ Du lieu duoc ghi thanh cong!");
+
+  let levelOut = "normal";
+  let playbookActive = false;
+
+  if (gasQ !== undefined || tempQ !== undefined) {
+    const prev = await getSafetyState(c.env.DB);
+    const gas = gasQ !== undefined && Number.isFinite(Number(gasQ)) ? Number(gasQ) : prev.gas;
+    const temp = tempQ !== undefined && Number.isFinite(Number(tempQ)) ? Number(tempQ) : prev.temp;
+    const flame = Number(flameQ) === 1 ? 1 : 0;
+
+    let gasAvg = gasAvgQ !== undefined && Number.isFinite(Number(gasAvgQ)) ? Number(gasAvgQ) : NaN;
+    if (!Number.isFinite(gasAvg)) {
+      const recentGas = await c.env.DB.prepare(
+        "SELECT giatri FROM dulieuthuthap WHERE id_thietbi = 5 AND loaidulieu = 'Gas' ORDER BY id_dulieu DESC LIMIT 5"
+      ).all<{ giatri: number }>();
+      const vals = (recentGas.results ?? []).map((r) => r.giatri);
+      gasAvg = vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : gas;
+    }
+
+    let tempRate = tempRateQ !== undefined && Number.isFinite(Number(tempRateQ)) ? Number(tempRateQ) : NaN;
+    if (!Number.isFinite(tempRate)) {
+      const recentTemps = await c.env.DB.prepare(
+        "SELECT giatri, thoigian FROM dulieuthuthap WHERE id_thietbi = 12 AND loaidulieu = 'NhietDo' ORDER BY id_dulieu DESC LIMIT 2"
+      ).all<{ giatri: number; thoigian: string }>();
+      const tRows = recentTemps.results ?? [];
+      if (tRows.length >= 2) {
+        const dtMs = Math.max(3000, Date.parse(tRows[0].thoigian.replace(" ", "T")) - Date.parse(tRows[1].thoigian.replace(" ", "T")));
+        tempRate = ((tRows[0].giatri - tRows[1].giatri) * 60000) / dtMs;
+      } else {
+        tempRate = 0;
+      }
+    }
+
+    const evalRes = evaluateSensorFusion({
+      gas,
+      gasAvg,
+      temp,
+      tempRate,
+      flame,
+      prevLevel: prev.level,
+      prevConsecutiveHigh: prev.consecutive_high,
+    });
+    levelOut = evalRes.level;
+
+    await saveSafetyState(c.env.DB, {
+      level: evalRes.level,
+      reason: evalRes.reason,
+      gas,
+      gasAvg,
+      temp,
+      tempRate,
+      flame,
+      consecutiveHigh: evalRes.consecutiveHigh,
+      playbookActive: evalRes.level === "normal" ? 0 : prev.playbook_active,
+      silenced: evalRes.level === "normal" ? 0 : prev.silenced,
+      updatedBy: "esp32-bep",
+    });
+
+    if (evalRes.level === "critical" && prev.playbook_active === 0) {
+      await executeEmergencyPlaybook(c.env.DB, "esp32-bep", evalRes.reason);
+      playbookActive = true;
+    } else {
+      playbookActive = evalRes.level === "critical" && prev.playbook_active === 1;
+    }
+  }
+
+  return c.text(`✅ Du lieu duoc ghi thanh cong!|LEVEL=${levelOut.toUpperCase()}${playbookActive ? "|PLAYBOOK=ACTIVE" : ""}`);
 });
 
 export { api };
