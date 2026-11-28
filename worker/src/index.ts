@@ -54,8 +54,8 @@ const MANIFEST_JSON = JSON.stringify(
     scope: "/",
     display: "standalone",
     orientation: "portrait-primary",
-    background_color: "#0b1117",
-    theme_color: "#0b1117",
+    background_color: "#f2f8f7",
+    theme_color: "#0d9488",
     lang: "vi",
     icons: [
       {
@@ -70,7 +70,7 @@ const MANIFEST_JSON = JSON.stringify(
   2
 );
 
-const SW_JS = `const CACHE_NAME = 'anubis-iot-pwa-v1';
+const SW_JS = `const CACHE_NAME = 'anubis-iot-pwa-v2';
 const APP_SHELL = ['/', '/login', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -108,7 +108,7 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached;
         if (event.request.mode === 'navigate') {
           return new Response(
-            '<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Anubis IoT</title></head><body style="background:#0b1117;color:#e6edf3;font-family:system-ui;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center;"><div><h2 style="margin-bottom:8px;">Mất kết nối mạng</h2><p style="color:#94a3b8;margin-bottom:16px;">Cảm biến ESP32 vẫn hoạt động ở chế độ Offline-safe cục bộ. Bấm thử lại khi có mạng.</p><button onclick="location.reload()" style="padding:10px 18px;border-radius:8px;border:none;background:#38bdf8;color:#082f49;font-weight:700;cursor:pointer;">Tải lại trang</button></div></body></html>',
+            '<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Anubis IoT</title></head><body style="background:#f2f8f7;color:#0f292a;font-family:system-ui;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center;"><div><h2 style="margin-bottom:8px;">Mất kết nối mạng</h2><p style="color:#4b6b6c;margin-bottom:16px;">Cảm biến ESP32 vẫn hoạt động ở chế độ Offline-safe cục bộ. Bấm thử lại khi có mạng.</p><button onclick="location.reload()" style="padding:10px 18px;border-radius:10px;border:none;background:#0d9488;color:#ffffff;font-weight:700;cursor:pointer;">Tải lại trang</button></div></body></html>',
             { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
           );
         }
