@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smarthome-iot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-28",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "smarthome-iot-db",
+      "database_id": "d354c7e1-962b-4c79-8277-cfa305ff0f43"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "iot.anubis.id.vn",
+      "custom_domain": true
+    }
+  ]
+}

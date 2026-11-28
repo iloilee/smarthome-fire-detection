@@ -1,0 +1,1186 @@
+import type { ActivityLogRow, DeviceRow, SensorPoint, SessionUser } from "../types";
+import { APP_CSS } from "./styles";
+import { ICONS, escHtml, renderShell } from "./layout";
+
+export function renderLoginPage(): string {
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập · Anubis SmartHome IoT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>${APP_CSS}</style>
+</head>
+<body>
+  <div class="auth-shell">
+    <div class="auth-grid">
+      <section class="auth-aside">
+        <div>
+          <div class="brand" style="margin-bottom:20px;">
+            <span class="brand-mark">${ICONS.flame}</span>
+            <span>Anubis SmartHome IoT</span>
+          </div>
+          <h1 style="font-size:26px;font-weight:700;letter-spacing:-0.025em;line-height:1.25;margin-bottom:12px;">
+            Hệ thống giám sát nhà thông minh &amp; cảnh báo rò rỉ khí gas
+          </h1>
+          <p style="color:var(--text-muted);font-size:14.5px;margin-bottom:24px;">
+            Kết nối ESP32 đa phòng qua MQTT thời gian thực, lưu trữ dữ liệu biên trên Cloudflare Workers + D1 và trực quan hóa tức thì.
+          </p>
+          <ul class="feature-list">
+            <li>${ICONS.alert}<span>Cảnh báo đa ngưỡng: Khí Gas &gt; 600 ppm, Nhiệt độ &gt; 40°C, Độ ẩm &gt; 80%.</span></li>
+            <li>${ICONS.cpu}<span>Điều khiển Đèn, Quạt, Máy lạnh, Rèm cửa &amp; Khóa Keypad cho 3 phòng độc lập.</span></li>
+            <li>${ICONS.database}<span>Hỗ trợ Live Demo 24/7 ngay trên trình duyệt &amp; đồng bộ phần cứng ESP32 thật.</span></li>
+          </ul>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:16px;">
+          <div style="font-size:12.5px;color:var(--text-dim);margin-bottom:10px;">Trải nghiệm nhanh dành cho nhà tuyển dụng &amp; khách tham quan:</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" id="demo-admin-btn" class="btn btn-primary" style="flex:1;">Demo Admin (1-click)</button>
+            <button type="button" id="demo-user-btn" class="btn" style="flex:1;">Demo User</button>
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--text-dim);margin-top:10px;">
+            admin / 123456 · user / 123456 · Keypad cửa: 1234
+          </div>
+        </div>
+      </section>
+
+      <section class="auth-form-pane">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab-btn active" id="tab-login">Đăng nhập</button>
+          <button type="button" class="tab-btn" id="tab-register">Đăng ký</button>
+        </div>
+
+        <div id="auth-alert" style="display:none;padding:10px 12px;border-radius:8px;font-size:13.5px;"></div>
+
+        <form id="login-form" style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <label style="display:block;font-size:13px;color:var(--text-muted);margin-bottom:6px;">Tên đăng nhập</label>
+            <input class="input" type="text" name="username" placeholder="Nhập username (ví dụ: admin)" required />
+          </div>
+          <div>
+            <label style="display:block;font-size:13px;color:var(--text-muted);margin-bottom:6px;">Mật khẩu</label>
+            <input class="input" type="password" name="password" placeholder="Nhập mật khẩu" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:11px;">Đăng nhập hệ thống</button>
+        </form>
+
+        <form id="register-form" style="display:none;flex-direction:column;gap:14px;">
+          <div>
+            <label style="display:block;font-size:13px;color:var(--text-muted);margin-bottom:6px;">Họ tên hiển thị</label>
+            <input class="input" type="text" name="tennguoidung" placeholder="Nguyễn Văn A" required />
+          </div>
+          <div>
+            <label style="display:block;font-size:13px;color:var(--text-muted);margin-bottom:6px;">Tên đăng nhập</label>
+            <input class="input" type="text" name="username" placeholder="3-32 ký tự (không dấu)" required />
+          </div>
+          <div>
+            <label style="display:block;font-size:13px;color:var(--text-muted);margin-bottom:6px;">Mật khẩu</label>
+            <input class="input" type="password" name="password" placeholder="Tối thiểu 6 ký tự" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:11px;">Tạo tài khoản</button>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const alertBox = document.getElementById('auth-alert');
+    const loginForm = document.getElementById('login-form');
+    const registerForm = document.getElementById('register-form');
+    const tabLogin = document.getElementById('tab-login');
+    const tabRegister = document.getElementById('tab-register');
+
+    function showAlert(msg, isOk) {
+      alertBox.style.display = 'block';
+      alertBox.style.background = isOk ? 'var(--emerald-bg)' : 'var(--danger-bg)';
+      alertBox.style.border = '1px solid ' + (isOk ? 'rgba(16,185,129,0.45)' : 'rgba(239,68,68,0.45)');
+      alertBox.style.color = isOk ? '#a7f3d0' : '#fecaca';
+      alertBox.textContent = msg;
+    }
+
+    tabLogin.addEventListener('click', () => {
+      tabLogin.classList.add('active');
+      tabRegister.classList.remove('active');
+      loginForm.style.display = 'flex';
+      registerForm.style.display = 'none';
+      alertBox.style.display = 'none';
+    });
+
+    tabRegister.addEventListener('click', () => {
+      tabRegister.classList.add('active');
+      tabLogin.classList.remove('active');
+      registerForm.style.display = 'flex';
+      loginForm.style.display = 'none';
+      alertBox.style.display = 'none';
+    });
+
+    async function doDemo(role) {
+      const res = await fetch('/api/auth/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role })
+      });
+      const data = await res.json();
+      if (data.ok) location.href = '/';
+      else showAlert(data.error || 'Không thể đăng nhập demo.', false);
+    }
+
+    document.getElementById('demo-admin-btn').addEventListener('click', () => doDemo('admin'));
+    document.getElementById('demo-user-btn').addEventListener('click', () => doDemo('user'));
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(loginForm);
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: fd.get('username'), password: fd.get('password') })
+      });
+      const data = await res.json();
+      if (data.ok) location.href = '/';
+      else showAlert(data.error || 'Đăng nhập thất bại.', false);
+    });
+
+    registerForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(registerForm);
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tennguoidung: fd.get('tennguoidung'),
+          username: fd.get('username'),
+          password: fd.get('password')
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showAlert(data.message, true);
+        tabLogin.click();
+      } else {
+        showAlert(data.error || 'Đăng ký thất bại.', false);
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
+export interface RoomOverviewData {
+  id_phong: number;
+  tenphong: string;
+  slug: string;
+  devices: DeviceRow[];
+  sensors: Record<string, number | null>;
+}
+
+export function renderOverviewPage(user: SessionUser, rooms: RoomOverviewData[], recentLogs: ActivityLogRow[]): string {
+  const totalDevices = rooms.reduce((acc, r) => acc + r.devices.length, 0);
+  const activeDevices = rooms.reduce(
+    (acc, r) => acc + r.devices.filter((d) => ["Hoạt Động", "Mở"].includes(d.trangthai)).length,
+    0
+  );
+  const kitchen = rooms.find((r) => r.id_phong === 3);
+  const gasVal = kitchen?.sensors?.Gas ?? 250;
+  const gasDanger = gasVal > 600;
+
+  const roomCards = rooms
+    .map((room) => {
+      const icon = room.id_phong === 1 ? ICONS.sofa : room.id_phong === 2 ? ICONS.bed : ICONS.chef;
+      const temp = room.sensors.NhietDo ?? "--";
+      const humi = room.sensors.DoAm ?? "--";
+      const gas = room.sensors.Gas;
+      const activeCnt = room.devices.filter((d) => ["Hoạt Động", "Mở"].includes(d.trangthai)).length;
+      const isRoomAlert = (typeof gas === "number" && gas > 600) || (typeof temp === "number" && temp > 40);
+
+      return `
+      <section class="panel" style="display:flex;flex-direction:column;gap:16px;">
+        <div class="panel-header" style="margin-bottom:0;">
+          <div class="panel-title">${icon}<span>${escHtml(room.tenphong)}</span></div>
+          <span class="pill ${isRoomAlert ? "danger" : "live"}">
+            <span class="dot"></span>${isRoomAlert ? "Cảnh báo" : "Bình thường"}
+          </span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(${room.id_phong === 3 ? 3 : 2},1fr);gap:10px;">
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Nhiệt độ</div>
+            <div class="mono" style="font-size:20px;font-weight:700;color:var(--amber);">${temp}°C</div>
+          </div>
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Độ ẩm</div>
+            <div class="mono" style="font-size:20px;font-weight:700;color:var(--accent);">${humi}%</div>
+          </div>
+          ${
+            room.id_phong === 3
+              ? `<div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;">
+                   <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">Khí Gas</div>
+                   <div class="mono" style="font-size:20px;font-weight:700;color:${gasDanger ? "#f87171" : "var(--emerald)"};">${gas ?? "--"} <span style="font-size:12px;">ppm</span></div>
+                 </div>`
+              : ""
+          }
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px;border-top:1px solid var(--border);">
+          <span style="font-size:13px;color:var(--text-muted);">${activeCnt}/${room.devices.length} thiết bị đang bật</span>
+          <a href="/rooms/${room.slug}" class="btn btn-primary btn-sm">Mở bảng điều khiển</a>
+        </div>
+      </section>`;
+    })
+    .join("");
+
+  const logRows = recentLogs
+    .map(
+      (l) => `
+      <tr>
+        <td class="mono">${escHtml(l.thoigian)}</td>
+        <td>${escHtml(l.tenphong ?? "")}</td>
+        <td>${escHtml(l.tenthietbi ?? "")}</td>
+        <td>${escHtml(l.hanhdong)}</td>
+        <td class="mono">${escHtml(l.username)}</td>
+      </tr>`
+    )
+    .join("");
+
+  const body = `
+    <div class="page-head">
+      <div>
+        <h1>Trung tâm điều khiển SmartHome</h1>
+        <p class="page-sub">Giám sát môi trường đa phòng, phát hiện rò rỉ khí gas và điều khiển thiết bị qua MQTT &amp; Edge API.</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a href="/rooms/kitchen" class="btn btn-danger">${ICONS.flame}<span>Kiểm tra Phòng Bếp &amp; Khí Gas</span></a>
+        ${user.loai_tk === 1 ? `<a href="/admin" class="btn">${ICONS.database}<span>Quản trị dữ liệu</span></a>` : ""}
+      </div>
+    </div>
+
+    <div class="metrics-strip">
+      <div class="metric-box">
+        <div class="metric-label"><span>Khu vực giám sát</span>${ICONS.home}</div>
+        <div class="metric-value mono">3 phòng</div>
+        <div class="metric-foot">Khách · Ngủ · Bếp</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label"><span>Thiết bị hoạt động</span>${ICONS.cpu}</div>
+        <div class="metric-value mono" style="color:var(--emerald);">${activeDevices} / ${totalDevices}</div>
+        <div class="metric-foot">Đồng bộ trạng thái trên D1</div>
+      </div>
+      <div class="metric-box ${gasDanger ? "alert" : ""}">
+        <div class="metric-label"><span>Cảm biến Khí Gas Bếp</span>${ICONS.alert}</div>
+        <div class="metric-value mono" style="color:${gasDanger ? "#fca5a5" : "var(--emerald)"};">${gasVal} ppm</div>
+        <div class="metric-foot">Ngưỡng an toàn &lt; 600 ppm</div>
+      </div>
+      <div class="metric-box">
+        <div class="metric-label"><span>Giao thức kết nối</span>${ICONS.flame}</div>
+        <div class="metric-value" style="font-size:20px;">MQTT + HTTPS</div>
+        <div class="metric-foot mono">broker.emqx.io · ANUBIS_IOT/*</div>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-bottom:24px;">
+      ${roomCards}
+    </div>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">${ICONS.database}<span>Nhật ký hoạt động gần đây</span></div>
+        ${user.loai_tk === 1 ? `<a href="/admin" class="btn btn-sm">Xem toàn bộ</a>` : ""}
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Phòng</th>
+              <th>Thiết bị</th>
+              <th>Hành động</th>
+              <th>Người thực hiện</th>
+            </tr>
+          </thead>
+          <tbody>${logRows || `<tr><td colspan="5" style="text-align:center;color:var(--text-dim);">Chưa có nhật ký.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </section>
+  `;
+
+  return renderShell({
+    title: "Tổng quan",
+    activeNav: "overview",
+    user,
+    body,
+  });
+}
+
+interface RoomPageProps {
+  user: SessionUser;
+  room: { id_phong: number; tenphong: string; slug: string };
+  devices: DeviceRow[];
+  sensors: Record<string, number | null>;
+  history: Record<string, SensorPoint[]>;
+}
+
+export function renderRoomPage(props: RoomPageProps): string {
+  const { user, room, devices, sensors, history } = props;
+  const activeNav = room.slug as "living-room" | "bedroom" | "kitchen";
+  const mqttTopic =
+    room.id_phong === 1 ? "ANUBIS_IOT/PHONGKHACH" : room.id_phong === 2 ? "ANUBIS_IOT/PHONGNGU" : "ANUBIS_IOT/PHONGBEP";
+
+  // Device ID map matching legacy firmware & D1 seed
+  const deviceIds =
+    room.id_phong === 1
+      ? { den: 6, maylanh: 3, quat: 13, rem: 14, cua: 4 }
+      : room.id_phong === 2
+      ? { den: 9, maylanh: 8, quat: 15, rem: 16, cua: null }
+      : { den: 10, maylanh: 11, quat: 17, rem: null, cua: null };
+
+  const getDeviceStatus = (id: number | null) => {
+    if (!id) return "N/A";
+    return devices.find((d) => d.id_thietbi === id)?.trangthai ?? "Tắt";
+  };
+
+  const isOn = (st: string) => st.toLowerCase().includes("hoạt") || st.toLowerCase().includes("mở");
+
+  const denStatus = getDeviceStatus(deviceIds.den);
+  const quatStatus = getDeviceStatus(deviceIds.quat);
+  const mlStatus = getDeviceStatus(deviceIds.maylanh);
+  const remStatus = deviceIds.rem ? getDeviceStatus(deviceIds.rem) : null;
+
+  const initTemp = sensors.NhietDo ?? 29.0;
+  const initHumi = sensors.DoAm ?? 64.0;
+  const initGas = sensors.Gas ?? 250;
+
+  const extraHead = `
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  `;
+
+  const body = `
+    <div id="gas-alert-banner" class="alert-banner ${room.id_phong === 3 && initGas > 600 ? "visible" : ""}">
+      <div class="alert-banner-left">
+        ${ICONS.alert}
+        <div>
+          <strong style="font-size:15px;">CẢNH BÁO KHẨN: Nồng độ khí gas vượt ngưỡng an toàn (&gt; 600 ppm)!</strong>
+          <div style="font-size:13px;opacity:0.9;">Đã kích hoạt còi cảnh báo &amp; ghi nhận sự kiện vào nhật ký hệ thống.</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${room.id_phong === 3 ? `<button type="button" id="stop-gas-sim-btn" class="btn btn-sm">Tắt giả lập rò rỉ</button>` : ""}
+      </div>
+    </div>
+
+    <div class="page-head">
+      <div>
+        <h1>${escHtml(room.tenphong)}</h1>
+        <p class="page-sub">Topic MQTT: <span class="mono">${mqttTopic}</span> · Dữ liệu đồng bộ tự động với D1</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span id="mqtt-badge" class="pill"><span class="dot"></span><span id="mqtt-status-text">Đang kết nối MQTT...</span></span>
+        ${
+          room.id_phong === 1
+            ? `<button type="button" id="toggle-auto-btn" class="btn">Chế độ: Thủ công</button>`
+            : ""
+        }
+        ${
+          room.id_phong === 3
+            ? `<button type="button" id="sim-gas-btn" class="btn btn-danger-solid">${ICONS.flame}<span>Mô phỏng rò rỉ Gas (&gt; 600 ppm)</span></button>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="metrics-strip">
+      <div class="metric-box" id="temp-box">
+        <div class="metric-label"><span>Nhiệt độ hiện tại</span>${ICONS.thermometer}</div>
+        <div class="metric-value mono" style="color:var(--amber);" id="val-temp">${initTemp}°C</div>
+        <div class="metric-foot">Ngưỡng cảnh báo &gt; 40.0°C</div>
+      </div>
+      <div class="metric-box" id="humi-box">
+        <div class="metric-label"><span>Độ ẩm không khí</span>${ICONS.droplet}</div>
+        <div class="metric-value mono" style="color:var(--accent);" id="val-humi">${initHumi}%</div>
+        <div class="metric-foot">Ngưỡng cảnh báo &gt; 80.0%</div>
+      </div>
+      ${
+        room.id_phong === 3
+          ? `<div class="metric-box ${initGas > 600 ? "alert" : ""}" id="gas-box">
+               <div class="metric-label"><span>Nồng độ Khí Gas</span>${ICONS.alert}</div>
+               <div class="metric-value mono" id="val-gas" style="color:${initGas > 600 ? "#fca5a5" : "var(--emerald)"};">${initGas} ppm</div>
+               <div class="gas-meter-track"><div class="gas-meter-fill" id="gas-meter-fill" style="width:${Math.min(100, Math.round(initGas / 10))}%;"></div></div>
+               <div class="metric-foot" id="gas-state-text">${initGas > 600 ? "Nguy hiểm · Vượt ngưỡng 600 ppm" : "An toàn · Ngưỡng 600 ppm"}</div>
+             </div>`
+          : ""
+      }
+      ${
+        room.id_phong === 1
+          ? `<div class="metric-box">
+               <div class="metric-label"><span>Cảm biến chuyển động PIR</span>${ICONS.motion}</div>
+               <div class="metric-value" style="font-size:20px;" id="val-pir">Có người</div>
+               <div class="metric-foot">Tự động bật đèn khi bật AutoMode</div>
+             </div>`
+          : ""
+      }
+    </div>
+
+    <div class="grid-2">
+      <div class="panel" style="display:flex;flex-direction:column;gap:18px;">
+        <div class="panel-header" style="margin-bottom:0;">
+          <div class="panel-title">${ICONS.cpu}<span>Điều khiển thiết bị</span></div>
+        </div>
+
+        <div class="device-list">
+          <div class="device-row">
+            <div class="device-info">
+              <span class="device-icon">${ICONS.bulb}</span>
+              <div>
+                <div class="device-name">Đèn chiếu sáng</div>
+                <div class="device-state ${isOn(denStatus) ? "on" : "off"}" id="st-den">${escHtml(denStatus)}</div>
+              </div>
+            </div>
+            <div class="device-actions">
+              <button type="button" class="btn btn-sm btn-success ctrl-btn" data-key="den" data-id="${deviceIds.den}" data-state="Hoạt Động" data-action="Bật đèn" data-cmd="BATDEN">Bật</button>
+              <button type="button" class="btn btn-sm btn-danger ctrl-btn" data-key="den" data-id="${deviceIds.den}" data-state="Tắt" data-action="Tắt đèn" data-cmd="TATDEN">Tắt</button>
+            </div>
+          </div>
+
+          <div class="device-row">
+            <div class="device-info">
+              <span class="device-icon">${ICONS.fan}</span>
+              <div>
+                <div class="device-name">Quạt thông gió</div>
+                <div class="device-state ${isOn(quatStatus) ? "on" : "off"}" id="st-quat">${escHtml(quatStatus)}</div>
+              </div>
+            </div>
+            <div class="device-actions">
+              <button type="button" class="btn btn-sm btn-success ctrl-btn" data-key="quat" data-id="${deviceIds.quat}" data-state="Hoạt Động" data-action="Bật quạt" data-cmd="BATQUAT">Bật</button>
+              <button type="button" class="btn btn-sm btn-danger ctrl-btn" data-key="quat" data-id="${deviceIds.quat}" data-state="Tắt" data-action="Tắt quạt" data-cmd="TATQUAT">Tắt</button>
+            </div>
+          </div>
+
+          <div class="device-row">
+            <div class="device-info">
+              <span class="device-icon">${ICONS.snow}</span>
+              <div>
+                <div class="device-name">Máy lạnh</div>
+                <div class="device-state ${isOn(mlStatus) ? "on" : "off"}" id="st-maylanh">${escHtml(mlStatus)}</div>
+              </div>
+            </div>
+            <div class="device-actions">
+              <button type="button" class="btn btn-sm btn-success ctrl-btn" data-key="maylanh" data-id="${deviceIds.maylanh}" data-state="Hoạt Động" data-action="Bật máy lạnh" data-cmd="BATMAYLANH">Bật</button>
+              <button type="button" class="btn btn-sm btn-danger ctrl-btn" data-key="maylanh" data-id="${deviceIds.maylanh}" data-state="Tắt" data-action="Tắt máy lạnh" data-cmd="TATMAYLANH">Tắt</button>
+            </div>
+          </div>
+
+          ${
+            deviceIds.rem && remStatus
+              ? `<div class="device-row">
+                   <div class="device-info">
+                     <span class="device-icon">${ICONS.curtain}</span>
+                     <div>
+                       <div class="device-name">Rèm cửa tự động</div>
+                       <div class="device-state ${isOn(remStatus) ? "on" : "off"}" id="st-rem">${escHtml(remStatus)}</div>
+                     </div>
+                   </div>
+                   <div class="device-actions">
+                     <button type="button" class="btn btn-sm btn-success ctrl-btn" data-key="rem" data-id="${deviceIds.rem}" data-state="Mở" data-action="Mở rèm cửa" data-cmd="MOREM">Mở</button>
+                     <button type="button" class="btn btn-sm btn-danger ctrl-btn" data-key="rem" data-id="${deviceIds.rem}" data-state="Đóng" data-action="Đóng rèm cửa" data-cmd="DONGREM">Đóng</button>
+                   </div>
+                 </div>`
+              : ""
+          }
+        </div>
+
+        ${
+          room.id_phong === 1
+            ? `<div style="border-top:1px solid var(--border);padding-top:16px;">
+                 <div class="panel-title" style="margin-bottom:10px;">${ICONS.lock}<span>Keypad mở cửa</span></div>
+                 <div style="display:flex;gap:8px;">
+                   <input type="password" id="door-pass" class="input mono" placeholder="Nhập mã (demo: 1234)" />
+                   <button type="button" id="door-open-btn" class="btn btn-primary" style="white-space:nowrap;">Mở cửa</button>
+                 </div>
+                 <div id="door-msg" style="font-size:13px;color:var(--text-muted);margin-top:8px;">Mã mở cửa mặc định: <span class="mono">1234</span></div>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="charts-stack">
+        ${
+          room.id_phong === 3
+            ? `<section class="chart-box">
+                 <div class="panel-header">
+                   <div class="panel-title">${ICONS.alert}<span>Biểu đồ nồng độ Khí Gas (ppm)</span></div>
+                   <span class="mono" style="font-size:12.5px;color:#fca5a5;">Ngưỡng đỏ: 600 ppm</span>
+                 </div>
+                 <div class="chart-canvas-wrap"><canvas id="gasChart"></canvas></div>
+               </section>`
+            : ""
+        }
+        <section class="chart-box">
+          <div class="panel-header">
+            <div class="panel-title">${ICONS.thermometer}<span>Biểu đồ Nhiệt độ (°C)</span></div>
+            <span class="mono" style="font-size:12.5px;color:var(--amber);">Ngưỡng cảnh báo: 40°C</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="tempChart"></canvas></div>
+        </section>
+        <section class="chart-box">
+          <div class="panel-header">
+            <div class="panel-title">${ICONS.droplet}<span>Biểu đồ Độ ẩm (%)</span></div>
+            <span class="mono" style="font-size:12.5px;color:var(--accent);">Ngưỡng cảnh báo: 80%</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="humiChart"></canvas></div>
+        </section>
+      </div>
+    </div>
+  `;
+
+  const suffix = room.id_phong === 1 ? "PHONGKHACH" : room.id_phong === 2 ? "PHONGNGU" : "PHONGBEP";
+  const scripts = `
+  <script>
+    (function initRoom() {
+      const ROOM_ID = ${room.id_phong};
+      const TOPIC = ${JSON.stringify(mqttTopic)};
+      const CMD_SUFFIX = ${JSON.stringify(suffix)};
+      const INIT_HISTORY = ${JSON.stringify(history)};
+      let autoMode = false;
+      let gasLeakSim = false;
+      let lastMqttAt = 0;
+      let lastTemp = ${Number(initTemp)};
+      let lastHumi = ${Number(initHumi)};
+      let lastGas = ${Number(initGas)};
+      let mqttClient = null;
+      let mqttConnected = false;
+
+      // ===== Chart.js setup =====
+      Chart.defaults.color = '#94a3b8';
+      Chart.defaults.borderColor = 'rgba(148,163,184,0.12)';
+      Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
+
+      function buildLineChart(canvasId, label, color, minY, maxY, threshold, initialPoints) {
+        const el = document.getElementById(canvasId);
+        if (!el) return null;
+        const labels = (initialPoints || []).map(p => (p.thoigian || '').slice(11, 19) || new Date().toLocaleTimeString('vi-VN', { hour12: false }));
+        const data = (initialPoints || []).map(p => Number(p.giatri));
+        const thresholdLine = data.map(() => threshold);
+
+        return new Chart(el.getContext('2d'), {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              {
+                label,
+                data,
+                borderColor: color,
+                backgroundColor: color + '26',
+                borderWidth: 2.2,
+                tension: 0.32,
+                fill: true,
+                pointRadius: 3,
+                pointHoverRadius: 5
+              },
+              {
+                label: 'Ngưỡng (' + threshold + ')',
+                data: thresholdLine,
+                borderColor: 'rgba(239,68,68,0.65)',
+                borderWidth: 1.4,
+                borderDash: [6, 5],
+                pointRadius: 0,
+                fill: false
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 350 },
+            interaction: { intersect: false, mode: 'index' },
+            plugins: {
+              legend: { labels: { boxWidth: 12, usePointStyle: true } }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+              y: { min: minY, max: maxY }
+            }
+          }
+        });
+      }
+
+      const tempChart = buildLineChart('tempChart', 'Nhiệt độ (°C)', '#f59e0b', 10, 60, 40, INIT_HISTORY.NhietDo);
+      const humiChart = buildLineChart('humiChart', 'Độ ẩm (%)', '#38bdf8', 20, 100, 80, INIT_HISTORY.DoAm);
+      const gasChart = buildLineChart('gasChart', 'Khí Gas (ppm)', '#10b981', 0, 1000, 600, INIT_HISTORY.Gas);
+
+      function pushPoint(chart, value, threshold) {
+        if (!chart) return;
+        const nowLabel = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+        chart.data.labels.push(nowLabel);
+        chart.data.datasets[0].data.push(value);
+        chart.data.datasets[1].data.push(threshold);
+        if (chart.data.labels.length > 20) {
+          chart.data.labels.shift();
+          chart.data.datasets[0].data.shift();
+          chart.data.datasets[1].data.shift();
+        }
+        chart.update();
+      }
+
+      function playAlertBeep() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.value = 880;
+          gain.gain.value = 0.08;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.16);
+        } catch {}
+      }
+
+      function applySensorData(data) {
+        if (typeof data.temp === 'number') {
+          lastTemp = data.temp;
+          const el = document.getElementById('val-temp');
+          if (el) el.textContent = data.temp.toFixed(1) + '°C';
+          pushPoint(tempChart, data.temp, 40);
+        }
+        if (typeof data.humi === 'number') {
+          lastHumi = data.humi;
+          const el = document.getElementById('val-humi');
+          if (el) el.textContent = data.humi.toFixed(1) + '%';
+          pushPoint(humiChart, data.humi, 80);
+        }
+        if (typeof data.pir === 'string') {
+          const el = document.getElementById('val-pir');
+          if (el) el.textContent = data.pir === 'CoNguoi' ? 'Có người' : 'Không có người';
+        }
+        if (typeof data.gas === 'number' && ROOM_ID === 3) {
+          lastGas = data.gas;
+          const gasValEl = document.getElementById('val-gas');
+          const gasFillEl = document.getElementById('gas-meter-fill');
+          const gasBox = document.getElementById('gas-box');
+          const gasText = document.getElementById('gas-state-text');
+          const banner = document.getElementById('gas-alert-banner');
+          const isDanger = data.gas > 600;
+
+          if (gasValEl) {
+            gasValEl.textContent = Math.round(data.gas) + ' ppm';
+            gasValEl.style.color = isDanger ? '#fca5a5' : 'var(--emerald)';
+          }
+          if (gasFillEl) {
+            gasFillEl.style.width = Math.min(100, Math.round(data.gas / 10)) + '%';
+            gasFillEl.style.background = isDanger ? 'var(--danger)' : data.gas > 420 ? 'var(--amber)' : 'var(--emerald)';
+          }
+          if (gasBox) gasBox.classList.toggle('alert', isDanger);
+          if (gasText) gasText.textContent = isDanger ? 'Nguy hiểm · Vượt ngưỡng 600 ppm' : 'An toàn · Ngưỡng 600 ppm';
+          if (banner) banner.classList.toggle('visible', isDanger);
+          if (gasChart) {
+            gasChart.data.datasets[0].borderColor = isDanger ? '#ef4444' : '#10b981';
+            gasChart.data.datasets[0].backgroundColor = isDanger ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.18)';
+          }
+          pushPoint(gasChart, Math.round(data.gas), 600);
+
+          if (isDanger) {
+            playAlertBeep();
+            fetch('/api/alerts/gas', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ gas: data.gas })
+            }).catch(() => {});
+          }
+        }
+      }
+
+      // ===== MQTT WebSocket connection =====
+      const mqttBadge = document.getElementById('mqtt-badge');
+      const mqttStatusText = document.getElementById('mqtt-status-text');
+      function setMqttBadge(ok, text) {
+        if (!mqttBadge || !mqttStatusText) return;
+        mqttBadge.className = 'pill ' + (ok ? 'live' : '');
+        mqttStatusText.textContent = text;
+      }
+
+      function connectMqtt() {
+        if (typeof Paho === 'undefined') {
+          setMqttBadge(false, 'Live Demo (Offline MQTT)');
+          return;
+        }
+        try {
+          mqttClient = new Paho.MQTT.Client('wss://broker.emqx.io:8084/mqtt', 'anubis-web-' + Math.random().toString(16).slice(2, 10));
+          mqttClient.onConnectionLost = () => {
+            mqttConnected = false;
+            setMqttBadge(false, 'MQTT mất kết nối');
+          };
+          mqttClient.onMessageArrived = (msg) => {
+            try {
+              const parsed = JSON.parse(msg.payloadString);
+              if (parsed && typeof parsed === 'object') {
+                lastMqttAt = Date.now();
+                setMqttBadge(true, 'ESP32 MQTT Live');
+                applySensorData(parsed);
+              }
+            } catch {}
+          };
+          mqttClient.connect({
+            useSSL: true,
+            timeout: 5,
+            onSuccess: () => {
+              mqttConnected = true;
+              mqttClient.subscribe(TOPIC);
+              setMqttBadge(true, 'EMQX Connected');
+            },
+            onFailure: () => {
+              setMqttBadge(false, 'Demo Mode (EMQX blocked)');
+            }
+          });
+        } catch {
+          setMqttBadge(false, 'Demo Mode');
+        }
+      }
+      connectMqtt();
+
+      function sendMqttCommand(cmd) {
+        if (mqttClient && mqttConnected) {
+          try {
+            const m = new Paho.MQTT.Message(cmd);
+            m.destinationName = TOPIC;
+            mqttClient.send(m);
+          } catch {}
+        }
+      }
+
+      // ===== Built-in 24/7 Live Demo Simulator =====
+      setInterval(() => {
+        if (!window.SMARTHOME.simMode) return;
+        if (Date.now() - lastMqttAt < 4500) return;
+
+        const nextTemp = Number((lastTemp + (Math.random() - 0.5) * 0.6).toFixed(1));
+        const clampedTemp = Math.min(37.5, Math.max(23.5, nextTemp));
+        const nextHumi = Number((lastHumi + (Math.random() - 0.5) * 1.4).toFixed(1));
+        const clampedHumi = Math.min(77.0, Math.max(50.0, nextHumi));
+
+        const payload = { temp: clampedTemp, humi: clampedHumi };
+        if (ROOM_ID === 1) {
+          payload.pir = Math.random() > 0.3 ? 'CoNguoi' : 'KoCo';
+        }
+        if (ROOM_ID === 3) {
+          if (gasLeakSim) {
+            payload.gas = Math.round(740 + Math.random() * 140);
+          } else {
+            const nextGas = Math.round(lastGas > 500 ? 255 : lastGas + (Math.random() - 0.5) * 26);
+            payload.gas = Math.min(340, Math.max(210, nextGas));
+          }
+        }
+        applySensorData(payload);
+      }, 2500);
+
+      // ===== Device controls =====
+      document.querySelectorAll('.ctrl-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (ROOM_ID === 1 && autoMode) {
+            window.SMARTHOME.toast('Vui lòng tắt Chế độ Tự động để điều khiển thủ công.', 'error');
+            return;
+          }
+          const id = Number(btn.dataset.id);
+          const key = btn.dataset.key;
+          const state = btn.dataset.state;
+          const action = btn.dataset.action;
+          const cmd = btn.dataset.cmd + CMD_SUFFIX;
+
+          sendMqttCommand(cmd);
+          const res = await fetch('/api/devices/' + id + '/status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trangthai: state, hanhdong: action })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            const stEl = document.getElementById('st-' + key);
+            if (stEl) {
+              stEl.textContent = state;
+              const on = state.toLowerCase().includes('hoạt') || state.toLowerCase().includes('mở');
+              stEl.className = 'device-state ' + (on ? 'on' : 'off');
+            }
+            window.SMARTHOME.toast(action + ' thành công', 'ok');
+          } else {
+            window.SMARTHOME.toast(data.error || 'Lỗi cập nhật thiết bị', 'error');
+          }
+        });
+      });
+
+      // ===== AutoMode (Living Room) =====
+      document.getElementById('toggle-auto-btn')?.addEventListener('click', (e) => {
+        autoMode = !autoMode;
+        e.currentTarget.textContent = 'Chế độ: ' + (autoMode ? 'Tự động' : 'Thủ công');
+        e.currentTarget.classList.toggle('btn-primary', autoMode);
+        sendMqttCommand(autoMode ? 'AutoMode_ON' : 'AutoMode_OFF');
+        window.SMARTHOME.toast(autoMode ? 'Đã bật Chế độ Tự động' : 'Đã chuyển sang Thủ công', 'ok');
+      });
+
+      // ===== Keypad Door (Living Room) =====
+      document.getElementById('door-open-btn')?.addEventListener('click', async () => {
+        const pwdInput = document.getElementById('door-pass');
+        const msgEl = document.getElementById('door-msg');
+        const password = (pwdInput?.value || '').trim();
+        if (!password) {
+          msgEl.textContent = 'Vui lòng nhập mật khẩu cửa.';
+          msgEl.style.color = '#fca5a5';
+          return;
+        }
+        const res = await fetch('/api/door/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, phong_id: 1 })
+        });
+        const data = await res.json();
+        if (data.success) {
+          sendMqttCommand('MOCUAPHONGKHACH');
+          msgEl.textContent = 'Mở cửa thành công!';
+          msgEl.style.color = 'var(--emerald)';
+          window.SMARTHOME.toast('Mở cửa phòng khách thành công', 'ok');
+        } else {
+          msgEl.textContent = data.message || 'Mật khẩu không đúng.';
+          msgEl.style.color = '#fca5a5';
+          window.SMARTHOME.toast('Sai mật khẩu cửa', 'error');
+        }
+      });
+
+      // ===== Gas Leak Simulation (Kitchen) =====
+      function setGasLeakMode(active) {
+        gasLeakSim = active;
+        const btn = document.getElementById('sim-gas-btn');
+        if (btn) {
+          btn.innerHTML = active
+            ? '${ICONS.alert}<span>Đang rò rỉ Gas · Bấm để khôi phục</span>'
+            : '${ICONS.flame}<span>Mô phỏng rò rỉ Gas (&gt; 600 ppm)</span>';
+        }
+        if (active) {
+          applySensorData({ temp: Number((lastTemp + 1.8).toFixed(1)), humi: lastHumi, gas: 785 });
+          window.SMARTHOME.toast('Đã kích hoạt mô phỏng rò rỉ khí gas (> 600 ppm)!', 'error');
+        } else {
+          applySensorData({ temp: 31.2, humi: 59.0, gas: 248 });
+          window.SMARTHOME.toast('Đã khôi phục nồng độ khí gas an toàn', 'ok');
+        }
+      }
+
+      document.getElementById('sim-gas-btn')?.addEventListener('click', () => setGasLeakMode(!gasLeakSim));
+      document.getElementById('stop-gas-sim-btn')?.addEventListener('click', () => setGasLeakMode(false));
+    })();
+  </script>`;
+
+  return renderShell({
+    title: room.tenphong,
+    activeNav,
+    user,
+    extraHead,
+    body,
+    scripts,
+  });
+}
+
+export function renderAdminPage(user: SessionUser): string {
+  const extraHead = `
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  `;
+
+  const body = `
+    <div class="page-head">
+      <div>
+        <h1>Quản trị hệ thống &amp; Dữ liệu lịch sử</h1>
+        <p class="page-sub">Theo dõi lịch sử cảm biến, nhật ký thiết bị, quản lý người dùng và bản đồ vị trí lắp đặt.</p>
+      </div>
+      <a href="/" class="btn">Về tổng quan</a>
+    </div>
+
+    <div class="admin-layout">
+      <aside class="sidebar-nav" aria-label="Menu quản trị">
+        <button type="button" class="sidebar-btn active" data-tab="gas">${ICONS.alert}<span>Lịch sử Khí Gas</span></button>
+        <button type="button" class="sidebar-btn" data-tab="temp">${ICONS.thermometer}<span>Lịch sử Nhiệt độ</span></button>
+        <button type="button" class="sidebar-btn" data-tab="humi">${ICONS.droplet}<span>Lịch sử Độ ẩm</span></button>
+        <button type="button" class="sidebar-btn" data-tab="logs">${ICONS.database}<span>Nhật ký hoạt động</span></button>
+        <button type="button" class="sidebar-btn" data-tab="devices">${ICONS.cpu}<span>Quản lý Thiết bị</span></button>
+        <button type="button" class="sidebar-btn" data-tab="users">${ICONS.users}<span>Quản lý Tài khoản</span></button>
+        <button type="button" class="sidebar-btn" data-tab="map">${ICONS.map}<span>Bản đồ cảm biến</span></button>
+      </aside>
+
+      <section class="panel" id="admin-content" style="min-height:460px;">
+        <div style="color:var(--text-muted);">Đang tải dữ liệu...</div>
+      </section>
+    </div>
+  `;
+
+  const scripts = `
+  <script>
+    (function initAdmin() {
+      const content = document.getElementById('admin-content');
+      let currentTab = 'gas';
+      let adminChart = null;
+
+      Chart.defaults.color = '#94a3b8';
+      Chart.defaults.borderColor = 'rgba(148,163,184,0.12)';
+
+      function esc(v) {
+        return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      }
+
+      async function loadSensors(type, title, color, unit, page = 1) {
+        const res = await fetch('/api/admin/sensors?type=' + type + '&page=' + page);
+        const data = await res.json();
+        if (!data.ok) { content.innerHTML = '<p>Lỗi tải dữ liệu.</p>'; return; }
+
+        const rowsHtml = data.rows.map(r => \`
+          <tr>
+            <td class="mono">\${r.id_dulieu}</td>
+            <td class="mono">\${esc(r.thoigian)}</td>
+            <td>\${esc(r.tenphong)}</td>
+            <td class="mono" style="font-weight:600;color:\${color};">\${r.giatri} \${unit}</td>
+            <td>
+              <button class="btn btn-sm btn-danger" onclick="window.__delSensor(\${r.id_dulieu})">Xóa</button>
+            </td>
+          </tr>
+        \`).join('');
+
+        content.innerHTML = \`
+          <div class="panel-header">
+            <div class="panel-title"><span>\${title} (\${data.total} bản ghi)</span></div>
+          </div>
+          <div class="chart-canvas-wrap" style="height:220px;margin-bottom:20px;"><canvas id="adminSensorChart"></canvas></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Thời gian</th><th>Phòng</th><th>Giá trị</th><th>Thao tác</th></tr></thead>
+              <tbody>\${rowsHtml}</tbody>
+            </table>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">
+            <button class="btn btn-sm" \${page <= 1 ? 'disabled' : ''} id="prev-p">Trang trước</button>
+            <span class="pill mono">Trang \${page} / \${data.totalPages}</span>
+            <button class="btn btn-sm" \${page >= data.totalPages ? 'disabled' : ''} id="next-p">Trang sau</button>
+          </div>
+        \`;
+
+        document.getElementById('prev-p')?.addEventListener('click', () => loadSensors(type, title, color, unit, page - 1));
+        document.getElementById('next-p')?.addEventListener('click', () => loadSensors(type, title, color, unit, page + 1));
+
+        window.__delSensor = async (id) => {
+          await fetch('/api/admin/sensors/' + id, { method: 'DELETE' });
+          window.SMARTHOME.toast('Đã xóa bản ghi #' + id, 'ok');
+          loadSensors(type, title, color, unit, page);
+        };
+
+        if (adminChart) adminChart.destroy();
+        const ctx = document.getElementById('adminSensorChart').getContext('2d');
+        adminChart = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels: data.chart.map(c => (c.thoigian || '').slice(11, 19)),
+            datasets: [{
+              label: title + ' (' + unit + ')',
+              data: data.chart.map(c => c.giatri),
+              borderColor: color,
+              backgroundColor: color + '24',
+              fill: true,
+              tension: 0.3,
+              pointRadius: 3
+            }]
+          },
+          options: { responsive: true, maintainAspectRatio: false }
+        });
+      }
+
+      async function loadLogs(category = 'all', page = 1) {
+        const res = await fetch('/api/admin/logs?category=' + category + '&page=' + page);
+        const data = await res.json();
+        const rowsHtml = data.rows.map(r => \`
+          <tr>
+            <td class="mono">\${esc(r.thoigian)}</td>
+            <td>\${esc(r.tenphong)}</td>
+            <td>\${esc(r.tenthietbi)}</td>
+            <td>\${esc(r.hanhdong)}</td>
+            <td class="mono">\${esc(r.username)}</td>
+            <td><button class="btn btn-sm btn-danger" onclick="window.__delLog(\${r.lichsu_id})">Xóa</button></td>
+          </tr>
+        \`).join('');
+
+        content.innerHTML = \`
+          <div class="panel-header" style="flex-wrap:wrap;">
+            <div class="panel-title"><span>Nhật ký hoạt động thiết bị (\${data.total})</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              \${['all','den','maylanh','keypad','gas'].map(cat => \`
+                <button class="btn btn-sm \${category === cat ? 'btn-primary' : ''}" onclick="window.__setLogCat('\${cat}')">\${cat === 'all' ? 'Tất cả' : cat.toUpperCase()}</button>
+              \`).join('')}
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Thời gian</th><th>Phòng</th><th>Thiết bị</th><th>Hành động</th><th>User</th><th>Thao tác</th></tr></thead>
+              <tbody>\${rowsHtml || '<tr><td colspan="6" style="text-align:center;">Không có dữ liệu</td></tr>'}</tbody>
+            </table>
+          </div>
+        \`;
+        window.__setLogCat = (c) => loadLogs(c, 1);
+        window.__delLog = async (id) => {
+          await fetch('/api/admin/logs/' + id, { method: 'DELETE' });
+          window.SMARTHOME.toast('Đã xóa log #' + id, 'ok');
+          loadLogs(category, page);
+        };
+      }
+
+      async function loadDevices() {
+        const res = await fetch('/api/admin/devices');
+        const data = await res.json();
+        const rowsHtml = data.devices.map(d => \`
+          <tr>
+            <td class="mono">\${d.id_thietbi}</td>
+            <td>\${esc(d.tenthietbi)}</td>
+            <td><span class="pill">\${esc(d.trangthai)}</span></td>
+            <td>\${esc(d.tenphong)}</td>
+            <td>\${esc(d.tenloai)}</td>
+            <td>\${d.id_thietbi > 17 ? \`<button class="btn btn-sm btn-danger" onclick="window.__delDevice(\${d.id_thietbi})">Xóa</button>\` : '<span style="color:var(--text-dim);font-size:12px;">Hệ thống</span>'}</td>
+          </tr>
+        \`).join('');
+
+        content.innerHTML = \`
+          <div class="panel-header"><div class="panel-title"><span>Danh sách thiết bị IoT (\${data.devices.length})</span></div></div>
+          <form id="add-device-form" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:8px;margin-bottom:16px;">
+            <input class="input" name="tenthietbi" placeholder="Tên thiết bị mới..." required />
+            <input class="input" name="trangthai" value="Tắt" required />
+            <select class="input" name="phong_id">\${data.rooms.map(r => \`<option value="\${r.id_phong}">\${esc(r.tenphong)}</option>\`).join('')}</select>
+            <select class="input" name="type_id">\${data.types.map(t => \`<option value="\${t.type_id}">\${esc(t.tenloai)}</option>\`).join('')}</select>
+            <button class="btn btn-primary" type="submit">Thêm</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Tên thiết bị</th><th>Trạng thái</th><th>Phòng</th><th>Loại</th><th>Thao tác</th></tr></thead>
+              <tbody>\${rowsHtml}</tbody>
+            </table>
+          </div>
+        \`;
+
+        document.getElementById('add-device-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const r = await fetch('/api/admin/devices', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenthietbi: fd.get('tenthietbi'),
+              trangthai: fd.get('trangthai'),
+              phong_id: Number(fd.get('phong_id')),
+              type_id: Number(fd.get('type_id'))
+            })
+          });
+          const resp = await r.json();
+          if (resp.ok) { window.SMARTHOME.toast('Đã thêm thiết bị', 'ok'); loadDevices(); }
+          else window.SMARTHOME.toast(resp.error || 'Lỗi thêm thiết bị', 'error');
+        });
+
+        window.__delDevice = async (id) => {
+          const r = await fetch('/api/admin/devices/' + id, { method: 'DELETE' });
+          const resp = await r.json();
+          if (resp.ok) { window.SMARTHOME.toast('Đã xóa thiết bị', 'ok'); loadDevices(); }
+          else window.SMARTHOME.toast(resp.error, 'error');
+        };
+      }
+
+      async function loadUsers() {
+        const res = await fetch('/api/admin/users');
+        const data = await res.json();
+        const rowsHtml = data.users.map(u => \`
+          <tr>
+            <td class="mono">\${esc(u.username)}</td>
+            <td>\${esc(u.tennguoidung)}</td>
+            <td>\${u.loai_tk === 1 ? '<span class="pill demo">Quản trị</span>' : '<span class="pill">Người dùng</span>'}</td>
+            <td class="mono">\${esc(u.created_at)}</td>
+            <td>\${u.username === 'admin' || u.username === 'user' ? '<span style="color:var(--text-dim);font-size:12px;">Demo mặc định</span>' : \`<button class="btn btn-sm btn-danger" onclick="window.__delUser('\${esc(u.username)}')">Xóa</button>\`}</td>
+          </tr>
+        \`).join('');
+
+        content.innerHTML = \`
+          <div class="panel-header"><div class="panel-title"><span>Quản lý tài khoản (\${data.users.length})</span></div></div>
+          <form id="add-user-form" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:8px;margin-bottom:16px;">
+            <input class="input" name="username" placeholder="Username" required />
+            <input class="input" name="tennguoidung" placeholder="Họ tên" required />
+            <input class="input" type="password" name="password" placeholder="Mật khẩu >= 6 ký tự" required />
+            <select class="input" name="loai_tk"><option value="0">Người dùng</option><option value="1">Quản trị</option></select>
+            <button class="btn btn-primary" type="submit">Tạo</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Username</th><th>Họ tên</th><th>Quyền</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead>
+              <tbody>\${rowsHtml}</tbody>
+            </table>
+          </div>
+        \`;
+
+        document.getElementById('add-user-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const r = await fetch('/api/admin/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: fd.get('username'),
+              tennguoidung: fd.get('tennguoidung'),
+              password: fd.get('password'),
+              loai_tk: Number(fd.get('loai_tk'))
+            })
+          });
+          const resp = await r.json();
+          if (resp.ok) { window.SMARTHOME.toast('Đã tạo tài khoản', 'ok'); loadUsers(); }
+          else window.SMARTHOME.toast(resp.error || 'Lỗi tạo tài khoản', 'error');
+        });
+
+        window.__delUser = async (u) => {
+          const r = await fetch('/api/admin/users/' + encodeURIComponent(u), { method: 'DELETE' });
+          const resp = await r.json();
+          if (resp.ok) { window.SMARTHOME.toast('Đã xóa tài khoản ' + u, 'ok'); loadUsers(); }
+          else window.SMARTHOME.toast(resp.error, 'error');
+        };
+      }
+
+      function loadMap() {
+        content.innerHTML = \`
+          <div class="panel-header"><div class="panel-title"><span>Vị trí lắp đặt cụm cảm biến</span></div></div>
+          <p style="color:var(--text-muted);font-size:13.5px;margin-bottom:14px;">Bản đồ hiển thị vị trí triển khai hệ thống giám sát cháy &amp; rò rỉ khí gas.</p>
+          <div id="sensor-map" style="height:400px;border-radius:10px;border:1px solid var(--border);overflow:hidden;"></div>
+        \`;
+        const map = L.map('sensor-map').setView([10.249839, 105.961568], 16);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+        L.marker([10.249839, 105.961568]).addTo(map).bindPopup('Cụm cảm biến SmartHome IoT').openPopup();
+      }
+
+      function switchTab(tab) {
+        currentTab = tab;
+        document.querySelectorAll('.sidebar-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+        if (tab === 'gas') loadSensors('Gas', 'Lịch sử Khí Gas', '#10b981', 'ppm', 1);
+        else if (tab === 'temp') loadSensors('NhietDo', 'Lịch sử Nhiệt độ', '#f59e0b', '°C', 1);
+        else if (tab === 'humi') loadSensors('DoAm', 'Lịch sử Độ ẩm', '#38bdf8', '%', 1);
+        else if (tab === 'logs') loadLogs('all', 1);
+        else if (tab === 'devices') loadDevices();
+        else if (tab === 'users') loadUsers();
+        else if (tab === 'map') loadMap();
+      }
+
+      document.querySelectorAll('.sidebar-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+      switchTab(currentTab);
+    })();
+  </script>`;
+
+  return renderShell({
+    title: "Quản trị dữ liệu",
+    activeNav: "admin",
+    user,
+    extraHead,
+    body,
+    scripts,
+  });
+}

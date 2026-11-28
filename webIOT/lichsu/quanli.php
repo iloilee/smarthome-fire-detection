@@ -125,7 +125,7 @@ if (!in_array($page, $pages)) {
   </div>
 
   <div class="main">
-    <a href="/webIOT/index.php" class="back-btn">← Quay lại</a>
+    <a href="../index.php" class="back-btn">← Quay lại</a>
 
     <?php
     if (!empty($page)) {

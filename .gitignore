@@ -1,0 +1,15 @@
+# Build & dependencies
+node_modules/
+.pio/
+worker/dist/
+worker/.wrangler/
+*.log
+
+# Local secrets & runtime artifacts
+webIOT/config/mail_config.php
+webIOT/gas_alert.txt
+simulator/simulator.log
+simulator/trigger_gas.txt
+.env
+.env.*
+.dev.vars

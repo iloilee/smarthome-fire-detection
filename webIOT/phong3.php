@@ -4,7 +4,7 @@ include("config/config.php");
 
 // --- AJAX trả về dữ liệu cảm biến ---
 if (isset($_GET['ajax']) && $_GET['ajax'] == 'true') {
-    $data = getSensorData($conn, 1);
+    $data = getSensorData($conn, 3);
     header('Content-Type: application/json');
     echo json_encode($data);
     $conn->close();
@@ -30,7 +30,7 @@ function getTrangThai($conn, $id) {
 }
 $Den = getTrangThai($conn,10);
 $maylanh = getTrangThai($conn,11);
-$quat = getTrangThai($conn,16);
+$quat = getTrangThai($conn,17);
 
 // --- Lấy dữ liệu cảm biến ---
 function getSensorData($conn, $phong_id) {
@@ -156,7 +156,7 @@ $conn->close();
   </div>
   <div class="control-item">
     <label>🌡 Nhiệt độ:</label>
-    <span><?php echo $data['NhietDo']; ?>°C</span>
+    <span id="nhietdo"><?php echo $data['NhietDo']; ?>°C</span>
   </div>
   <div class="control-item">
     <label>💨 Quạt:</label>
@@ -171,7 +171,7 @@ $conn->close();
   </div>
   <div class="control-item">
     <label>💧 Độ ẩm:</label>
-    <span><?php echo $data['DoAm']; ?>%</span>
+    <span id="doam"><?php echo $data['DoAm']; ?>%</span>
   </div>
 </div>
 <div class="chart-container" style="max-width:1160px;margin:40px auto;background:rgba(255,255,255,0.15);padding:20px;border-radius:14px;">
@@ -183,7 +183,7 @@ $conn->close();
 <a href="index.php" class="quaylai">Quay lại</a>
 
 <script>
-  const idDen = 10; const idMayLanh = 11; idQuat = 16;
+  const idDen = 10, idMayLanh = 11, idQuat = 17;
   $(document).ready(function(){
     function colorStatus(id, text){
       const el = $("#"+id);

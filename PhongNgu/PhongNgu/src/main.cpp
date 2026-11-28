@@ -27,9 +27,10 @@ const char* ssid = "Wokwi-GUEST";
 const char* password = "";
 const char* mqttServer = "broker.emqx.io";
 const int mqttPort = 1883;
-const char* mqttTopic = "IOT/PHONGNGU";
+const char* mqttTopic = "ANUBIS_IOT/PHONGNGU";
 const char* mqttID = "phongngu001-fbsuid-jhweg-sdfjw-23jf92-76uwt";
-String baseURL = "https://zfcaff2ic9.sharedwithexpose.com/webIOT/GetPhongNgu.php";
+// Doi sang http://localhost/webIOT/GetPhongNgu.php neu chay local XAMPP
+String baseURL = "https://iot.anubis.id.vn/GetPhongNgu.php";
 const int led1 = 27; 
 const int led2 = 0;  
 float lastTemp = NAN;
