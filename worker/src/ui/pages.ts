@@ -1,4 +1,5 @@
 import type { ActivityLogRow, DeviceRow, SafetyStateRow, SceneRow, ScheduleRow, SensorPoint, SessionUser } from "../types";
+import { rewriteTopicPrefix, type BrowserMqttConfig } from "../mqtt-config";
 import { APP_CSS } from "./styles";
 import { ICONS, THEME_INIT_SCRIPT, escHtml, renderShell } from "./layout";
 
@@ -57,11 +58,11 @@ export function renderLoginPage(): string {
         <div style="border-top:1px solid var(--border);padding-top:16px;">
           <div style="font-size:12.5px;color:var(--text-dim);margin-bottom:10px;">Trải nghiệm nhanh dành cho nhà tuyển dụng &amp; khách tham quan:</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button type="button" id="demo-admin-btn" class="btn btn-primary" style="flex:1;">Demo Admin (1-click)</button>
-            <button type="button" id="demo-user-btn" class="btn" style="flex:1;">Demo User</button>
+            <button type="button" id="demo-admin-btn" class="btn btn-primary" style="flex:1;">Demo Admin (Chỉ xem)</button>
+            <button type="button" id="demo-user-btn" class="btn" style="flex:1;">Demo User (Chỉ xem)</button>
           </div>
-          <div class="mono" style="font-size:12px;color:var(--text-dim);margin-top:10px;">
-            admin / 123456 · user / 123456 · Keypad cửa: 1234
+          <div style="font-size:12px;color:var(--text-dim);margin-top:10px;">
+            Chế độ Demo chỉ cấp quyền xem trực quan (Read-Only), không cho phép thay đổi thiết bị hoặc dữ liệu hệ thống.
           </div>
         </div>
       </section>
@@ -246,7 +247,8 @@ export function renderOverviewPage(
   recentLogs: ActivityLogRow[],
   safetyState?: SafetyStateRow,
   scenes: SceneRow[] = [],
-  schedules: ScheduleRow[] = []
+  schedules: ScheduleRow[] = [],
+  mqttConfig?: BrowserMqttConfig
 ): string {
   const totalDevices = rooms.reduce((acc, r) => acc + r.devices.length, 0);
   const activeDevices = rooms.reduce(
@@ -291,6 +293,7 @@ export function renderOverviewPage(
           }
           const mapping = OVERVIEW_MQTT_MAP[dev.id_thietbi];
           if (!mapping) return "";
+          const resolvedTopic = rewriteTopicPrefix(mapping.topic, mqttConfig?.prefix);
           return `
           <div class="room-device-item">
             <div style="min-width:0;">
@@ -299,7 +302,7 @@ export function renderOverviewPage(
             </div>
             <button type="button" class="ios-switch" role="switch" aria-checked="${on}" aria-label="${escHtml(dev.tenthietbi)}"
               data-overview-dev="${dev.id_thietbi}" data-room-id="${room.id_phong}" data-on="${on}"
-              data-topic="${mapping.topic}" data-on-cmd="${mapping.onCmd}" data-off-cmd="${mapping.offCmd}"
+              data-topic="${escHtml(resolvedTopic)}" data-on-cmd="${mapping.onCmd}" data-off-cmd="${mapping.offCmd}"
               data-on-state="${mapping.onState}" data-off-state="${mapping.offState}"
               data-on-act="${mapping.onAct}" data-off-act="${mapping.offAct}"></button>
           </div>`;
@@ -698,6 +701,7 @@ export function renderOverviewPage(
         });
         const data = await res.json();
         if (data.ok) location.reload();
+        else window.SMARTHOME.toast(data.error || 'Không có quyền thao tác', 'error');
       };
 
       window.__runSchedule = async (id) => {
@@ -713,6 +717,8 @@ export function renderOverviewPage(
           }
           window.SMARTHOME.toast('Đã chạy lịch hẹn giờ ngay!', 'ok');
           setTimeout(() => location.reload(), 650);
+        } else {
+          window.SMARTHOME.toast(data.error || 'Không có quyền thao tác', 'error');
         }
       };
 
@@ -722,6 +728,8 @@ export function renderOverviewPage(
         if (data.ok) {
           window.SMARTHOME.toast('Đã xóa lịch #' + id, 'ok');
           location.reload();
+        } else {
+          window.SMARTHOME.toast(data.error || 'Không có quyền thao tác', 'error');
         }
       };
     })();
@@ -732,6 +740,7 @@ export function renderOverviewPage(
     activeNav: "overview",
     user,
     safetyState,
+    mqttConfig,
     body,
     scripts,
   });
@@ -744,13 +753,15 @@ interface RoomPageProps {
   sensors: Record<string, number | null>;
   history: Record<string, SensorPoint[]>;
   safetyState?: SafetyStateRow;
+  mqttConfig?: BrowserMqttConfig;
 }
 
 export function renderRoomPage(props: RoomPageProps): string {
-  const { user, room, devices, sensors, history, safetyState } = props;
+  const { user, room, devices, sensors, history, safetyState, mqttConfig } = props;
   const activeNav = room.slug as "living-room" | "bedroom" | "kitchen";
-  const mqttTopic =
+  const defaultTopic =
     room.id_phong === 1 ? "ANUBIS_IOT/PHONGKHACH" : room.id_phong === 2 ? "ANUBIS_IOT/PHONGNGU" : "ANUBIS_IOT/PHONGBEP";
+  const mqttTopic = rewriteTopicPrefix(defaultTopic, mqttConfig?.prefix);
 
   // Device ID map matching legacy firmware & D1 seed
   const deviceIds =
@@ -1425,18 +1436,29 @@ export function renderRoomPage(props: RoomPageProps): string {
     activeNav,
     user,
     safetyState,
+    mqttConfig,
     extraHead,
     body,
     scripts,
   });
 }
 
-export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow): string {
+export function renderAdminPage(
+  user: SessionUser,
+  safetyState?: SafetyStateRow,
+  mqttConfig?: BrowserMqttConfig
+): string {
   const extraHead = `
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   `;
+
+  const demoNoticeHtml = user.is_demo
+    ? `<div style="margin-bottom:16px;padding:10px 14px;border-radius:10px;border:1px solid var(--amber);background:rgba(245,158,11,0.12);color:var(--text);font-size:13.5px;">
+         <strong>Chế độ Demo (Chỉ xem / Read-Only):</strong> Bạn có thể xem dashboard, biểu đồ và hồ sơ sự cố. Mọi thao tác thêm/sửa/xóa và danh sách tài khoản thật đều bị khóa ở tầng API.
+       </div>`
+    : "";
 
   const body = `
     <div class="page-head">
@@ -1446,6 +1468,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
       </div>
       <a href="/" class="btn">Về tổng quan</a>
     </div>
+    ${demoNoticeHtml}
 
     <div class="admin-layout">
       <aside class="sidebar-nav" aria-label="Menu quản trị">
@@ -1596,6 +1619,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
           });
           const d = await r.json();
           if (d.ok) { window.SMARTHOME.toast('Đã cập nhật trạng thái sự cố #' + id, 'ok'); loadIncidents(status); }
+          else window.SMARTHOME.toast(d.error || 'Không có quyền thao tác', 'error');
         };
         window.__saveIncidentNote = async (ev, id) => {
           ev.preventDefault();
@@ -1607,12 +1631,14 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
           });
           const d = await r.json();
           if (d.ok) window.SMARTHOME.toast('Đã lưu ghi chú sự cố #' + id, 'ok');
+          else window.SMARTHOME.toast(d.error || 'Không có quyền thao tác', 'error');
           return false;
         };
         window.__delIncident = async (id) => {
           const r = await fetch('/api/admin/incidents/' + id, { method: 'DELETE' });
           const d = await r.json();
           if (d.ok) { window.SMARTHOME.toast('Đã xóa hồ sơ #' + id, 'ok'); loadIncidents(status); }
+          else window.SMARTHOME.toast(d.error || 'Không có quyền thao tác', 'error');
         };
       }
 
@@ -1655,9 +1681,14 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
         document.getElementById('next-p')?.addEventListener('click', () => loadSensors(type, title, color, unit, page + 1));
 
         window.__delSensor = async (id) => {
-          await fetch('/api/admin/sensors/' + id, { method: 'DELETE' });
-          window.SMARTHOME.toast('Đã xóa bản ghi #' + id, 'ok');
-          loadSensors(type, title, color, unit, page);
+          const r = await fetch('/api/admin/sensors/' + id, { method: 'DELETE' });
+          const d = await r.json();
+          if (d.ok) {
+            window.SMARTHOME.toast('Đã xóa bản ghi #' + id, 'ok');
+            loadSensors(type, title, color, unit, page);
+          } else {
+            window.SMARTHOME.toast(d.error || 'Không có quyền thao tác', 'error');
+          }
         };
 
         if (adminChart) adminChart.destroy();
@@ -1728,9 +1759,14 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
         document.getElementById('logs-next-p')?.addEventListener('click', () => loadLogs(category, page + 1));
         window.__setLogCat = (c) => loadLogs(c, 1);
         window.__delLog = async (id) => {
-          await fetch('/api/admin/logs/' + id, { method: 'DELETE' });
-          window.SMARTHOME.toast('Đã xóa log #' + id, 'ok');
-          loadLogs(category, page);
+          const r = await fetch('/api/admin/logs/' + id, { method: 'DELETE' });
+          const d = await r.json();
+          if (d.ok) {
+            window.SMARTHOME.toast('Đã xóa log #' + id, 'ok');
+            loadLogs(category, page);
+          } else {
+            window.SMARTHOME.toast(d.error || 'Không có quyền thao tác', 'error');
+          }
         };
       }
 
@@ -1794,6 +1830,10 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
       async function loadUsers() {
         const res = await fetch('/api/admin/users');
         const data = await res.json();
+        if (!data.ok) {
+          content.innerHTML = '<div class="panel-header"><div class="panel-title"><span>Quản lý tài khoản</span></div></div><p style="color:var(--text-muted);">' + esc(data.error || 'Không có quyền xem danh sách tài khoản.') + '</p>';
+          return;
+        }
         const rowsHtml = data.users.map(u => \`
           <tr>
             <td class="mono">\${esc(u.username)}</td>
@@ -1883,6 +1923,7 @@ export function renderAdminPage(user: SessionUser, safetyState?: SafetyStateRow)
     activeNav: "admin",
     user,
     safetyState,
+    mqttConfig,
     extraHead,
     body,
     scripts,

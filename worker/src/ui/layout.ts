@@ -1,4 +1,5 @@
 import type { SafetyStateRow, SessionUser } from "../types";
+import { buildBrowserMqttConfig, type BrowserMqttConfig } from "../mqtt-config";
 import { APP_CSS } from "./styles";
 
 export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
@@ -65,13 +66,22 @@ interface LayoutOptions {
   activeNav: "overview" | "living-room" | "bedroom" | "kitchen" | "admin";
   user: SessionUser;
   safetyState?: SafetyStateRow;
+  mqttConfig?: BrowserMqttConfig;
   extraHead?: string;
   body: string;
   scripts?: string;
 }
 
 export function renderShell(opts: LayoutOptions): string {
-  const { title, activeNav, user, safetyState, extraHead = "", body, scripts = "" } = opts;
+  const { title, activeNav, user, safetyState, mqttConfig, extraHead = "", body, scripts = "" } = opts;
+  const cfg = mqttConfig ?? buildBrowserMqttConfig({}, user);
+  const publicMqttMeta = {
+    wssUrl: cfg.wssUrl,
+    prefix: cfg.prefix,
+    topics: cfg.topics,
+    readOnly: cfg.readOnly,
+    isPublicBroker: cfg.isPublicBroker,
+  };
   const initSafety: SafetyStateRow = safetyState ?? {
     id: 1,
     level: "normal",
@@ -136,7 +146,7 @@ export function renderShell(opts: LayoutOptions): string {
           <span class="dot"></span>
           <span id="sim-mode-label">Demo Live</span>
         </button>
-        <span class="pill topbar-user-pill" title="${escHtml(user.tennguoidung)} (${user.loai_tk === 1 ? "Quản trị viên" : "Người dùng"})">${user.loai_tk === 1 ? "Admin" : "User"}</span>
+        <span class="pill topbar-user-pill" title="${escHtml(user.tennguoidung)} (${user.loai_tk === 1 ? "Quản trị viên" : "Người dùng"})">${user.is_demo ? (user.loai_tk === 1 ? "Demo Admin · Chỉ xem" : "Demo · Chỉ xem") : (user.loai_tk === 1 ? "Admin" : "User")}</span>
         <button type="button" id="logout-btn" class="btn btn-sm" title="Đăng xuất">${ICONS.logout}<span>Thoát</span></button>
       </div>
     </div>
@@ -188,7 +198,8 @@ export function renderShell(opts: LayoutOptions): string {
 
   <script>
     window.SMARTHOME = {
-      user: ${JSON.stringify({ username: user.username, tennguoidung: user.tennguoidung, loai_tk: user.loai_tk })},
+      user: ${JSON.stringify({ username: user.username, tennguoidung: user.tennguoidung, loai_tk: user.loai_tk, is_demo: Boolean(user.is_demo) })},
+      mqtt: ${JSON.stringify(publicMqttMeta)},
       simMode: localStorage.getItem('smarthome_sim_mode') !== 'mqtt_only',
       getTheme() {
         return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
@@ -294,6 +305,10 @@ export function renderShell(opts: LayoutOptions): string {
           return () => topicSubs.get(topic)?.delete(handler);
         },
         publish(topic, payload) {
+          if (window.SMARTHOME?.user?.is_demo) {
+            window.SMARTHOME.toast('Chế độ Demo chỉ cho phép xem (Read-Only)', 'error');
+            return false;
+          }
           if (mqttClient && mqttConnected && typeof Paho !== 'undefined') {
             try {
               const m = new Paho.MQTT.Message(payload);
@@ -456,6 +471,8 @@ export function renderShell(opts: LayoutOptions): string {
         const levelChanged = nextSt.level !== currentState.level;
         renderGlobalBanner(nextSt);
 
+        if (window.SMARTHOME?.user?.is_demo) return nextSt;
+
         const now = Date.now();
         if (!forceSync && !levelChanged && nextSt.level === 'normal') return nextSt;
         if (alertPostInFlight || (!forceSync && !levelChanged && now - lastAlertPostAt < 4000)) return nextSt;
@@ -547,8 +564,11 @@ export function renderShell(opts: LayoutOptions): string {
           emitStatus(false, 'Live Demo (Offline MQTT)');
           return;
         }
+        const MQTT_CFG = ${JSON.stringify(publicMqttMeta)};
+        const MQTT_USER = ${JSON.stringify(cfg.username ?? "")};
+        const MQTT_PASS = ${JSON.stringify(cfg.password ?? "")};
         try {
-          mqttClient = new Paho.MQTT.Client('wss://broker.emqx.io:8084/mqtt', 'anubis-hub-' + Math.random().toString(16).slice(2, 10));
+          mqttClient = new Paho.MQTT.Client(MQTT_CFG.wssUrl, 'anubis-hub-' + Math.random().toString(16).slice(2, 10));
           mqttClient.onConnectionLost = () => {
             mqttConnected = false;
             emitStatus(false, 'MQTT mất kết nối');
@@ -556,14 +576,14 @@ export function renderShell(opts: LayoutOptions): string {
           mqttClient.onMessageArrived = (msg) => {
             const topic = msg.destinationName;
             const payload = msg.payloadString;
-            if (topic === 'ANUBIS_IOT/PHONGBEP' && payload.trim().startsWith('{')) {
+            if (topic === MQTT_CFG.topics.kitchen && payload.trim().startsWith('{')) {
               try {
                 const parsed = JSON.parse(payload);
                 if (parsed && typeof parsed === 'object') {
                   ingestKitchenTelemetry(parsed, false);
                 }
               } catch {}
-            } else if (topic === 'ANUBIS_IOT/EMERGENCY') {
+            } else if (topic === MQTT_CFG.topics.emergency) {
               if (payload === 'EVACUATE') {
                 fetch('/api/safety/state').then((r) => r.json()).then((d) => {
                   if (d && d.ok && d.state) {
@@ -585,22 +605,27 @@ export function renderShell(opts: LayoutOptions): string {
               });
             }
           };
-          mqttClient.connect({
-            useSSL: true,
+          const connectOpts = {
+            useSSL: MQTT_CFG.wssUrl.startsWith('wss://'),
             timeout: 5,
             onSuccess: () => {
               mqttConnected = true;
-              mqttClient.subscribe('ANUBIS_IOT/PHONGBEP');
-              mqttClient.subscribe('ANUBIS_IOT/EMERGENCY');
+              mqttClient.subscribe(MQTT_CFG.topics.kitchen);
+              mqttClient.subscribe(MQTT_CFG.topics.emergency);
               topicSubs.forEach((_, t) => {
                 try { mqttClient.subscribe(t); } catch {}
               });
-              emitStatus(true, 'EMQX Connected');
+              emitStatus(true, MQTT_CFG.isPublicBroker ? 'EMQX Connected (Public)' : 'MQTT TLS Connected');
             },
             onFailure: () => {
-              emitStatus(false, 'Demo Mode (EMQX blocked)');
+              emitStatus(false, 'Demo Mode (MQTT blocked)');
             }
-          });
+          };
+          if (MQTT_USER) {
+            connectOpts.userName = MQTT_USER;
+            connectOpts.password = MQTT_PASS;
+          }
+          mqttClient.connect(connectOpts);
         } catch {
           emitStatus(false, 'Demo Mode');
         }

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { ActivityLogRow, AppVariables, DeviceRow, Env, SensorPoint } from "./types";
 import { ensureDemoAccounts, sessionMiddleware } from "./auth";
+import { buildBrowserMqttConfig, getMqttWssOrigin } from "./mqtt-config";
 import { listScenes, listSchedules, runDueSchedules } from "./automation";
 import { listIncidents, renderIncidentReportHtml } from "./incidents";
 import { api } from "./routes/api";
@@ -10,8 +11,30 @@ import { renderAdminPage, renderLoginPage, renderOverviewPage, renderRoomPage, t
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
+function buildCspHeader(mqttBrokerWssUrl?: string): string {
+  const mqttOrigin = getMqttWssOrigin(mqttBrokerWssUrl);
+  const connectSources = mqttOrigin ? `'self' ${mqttOrigin}` : "'self'";
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com",
+    `connect-src ${connectSources}`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join("; ");
+}
+
 app.use("*", async (c, next) => {
   await next();
+  c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  c.header("Content-Security-Policy", buildCspHeader(c.env.MQTT_BROKER_WSS_URL));
+  c.header("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "SAMEORIGIN");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -134,7 +157,7 @@ app.get("/sw.js", (c) =>
 );
 
 app.get("/login", async (c) => {
-  await ensureDemoAccounts(c.env.DB);
+  await ensureDemoAccounts(c.env.DB, c.env, c.req.url);
   if (c.get("user")) return c.redirect("/");
   return c.html(renderLoginPage());
 });
@@ -188,7 +211,8 @@ app.get("/", async (c) => {
     listSchedules(c.env.DB),
   ]);
 
-  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? [], safetyState, scenes, schedules));
+  const mqttConfig = buildBrowserMqttConfig(c.env, user);
+  return c.html(renderOverviewPage(user, rooms, logsRes.results ?? [], safetyState, scenes, schedules, mqttConfig));
 });
 
 app.get("/rooms/:slug", async (c) => {
@@ -230,6 +254,7 @@ app.get("/rooms/:slug", async (c) => {
     if (list.length > 0) sensors[kind] = list[list.length - 1].giatri;
   }
 
+  const mqttConfig = buildBrowserMqttConfig(c.env, user);
   return c.html(
     renderRoomPage({
       user,
@@ -238,6 +263,7 @@ app.get("/rooms/:slug", async (c) => {
       sensors,
       history,
       safetyState,
+      mqttConfig,
     })
   );
 });
@@ -247,7 +273,8 @@ app.get("/admin", async (c) => {
   if (!user) return c.redirect("/login");
   if (user.loai_tk !== 1) return c.redirect("/");
   const safetyState = await getSafetyState(c.env.DB);
-  return c.html(renderAdminPage(user, safetyState));
+  const mqttConfig = buildBrowserMqttConfig(c.env, user);
+  return c.html(renderAdminPage(user, safetyState, mqttConfig));
 });
 
 app.get("/admin/incidents/report", async (c) => {

@@ -12,15 +12,21 @@ import paho.mqtt.client as mqtt
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-MQTT_BROKER = "broker.emqx.io"
-MQTT_PORT = 1883
-TOPICS = [
-    "ANUBIS_IOT/PHONGKHACH",
-    "ANUBIS_IOT/PHONGNGU",
-    "ANUBIS_IOT/PHONGBEP",
-    "ANUBIS_IOT/EMERGENCY",
-]
-BASE_URL = "https://iot.anubis.id.vn"
+MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io").strip() or "broker.emqx.io"
+MQTT_USE_TLS = os.getenv("MQTT_USE_TLS", "false").strip().lower() in ("1", "true", "yes")
+MQTT_PORT = int(os.getenv("MQTT_PORT", "8883" if MQTT_USE_TLS else "1883"))
+MQTT_USERNAME = os.getenv("MQTT_USERNAME", "").strip()
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
+MQTT_TOPIC_PREFIX = os.getenv("MQTT_TOPIC_PREFIX", "ANUBIS_IOT").strip("/") or "ANUBIS_IOT"
+
+TOPIC_KHACH = f"{MQTT_TOPIC_PREFIX}/PHONGKHACH"
+TOPIC_NGU = f"{MQTT_TOPIC_PREFIX}/PHONGNGU"
+TOPIC_BEP = f"{MQTT_TOPIC_PREFIX}/PHONGBEP"
+TOPIC_EMERGENCY = f"{MQTT_TOPIC_PREFIX}/EMERGENCY"
+TOPICS = [TOPIC_KHACH, TOPIC_NGU, TOPIC_BEP, TOPIC_EMERGENCY]
+
+BASE_URL = os.getenv("SMARTHOME_BASE_URL", "https://iot.anubis.id.vn").rstrip("/")
+DEVICE_INGEST_TOKEN = os.getenv("DEVICE_INGEST_TOKEN", "").strip()
 TRIGGER_GAS_FILE = os.path.join(os.path.dirname(__file__), "trigger_gas.txt")
 TRIGGER_FLAME_FILE = os.path.join(os.path.dirname(__file__), "trigger_flame.txt")
 
@@ -28,9 +34,9 @@ PUBLISH_INTERVAL = 3.0
 HTTP_INTERVAL = 10.0
 
 device_states = {
-    "ANUBIS_IOT/PHONGKHACH": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE", "cua": "CLOSE", "auto": False},
-    "ANUBIS_IOT/PHONGNGU": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE"},
-    "ANUBIS_IOT/PHONGBEP": {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "buzzer": "OFF", "level": "normal"},
+    TOPIC_KHACH: {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE", "cua": "CLOSE", "auto": False},
+    TOPIC_NGU: {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "rem": "CLOSE"},
+    TOPIC_BEP: {"den": "OFF", "maylanh": "OFF", "quat": "OFF", "buzzer": "OFF", "level": "normal"},
 }
 
 kitchen_window = deque(maxlen=6)
@@ -38,20 +44,20 @@ fusion_state = {"level": "normal", "consecutive_high": 0, "silenced": False}
 
 
 def handle_command(topic: str, cmd: str) -> None:
-    if topic == "ANUBIS_IOT/EMERGENCY":
+    if topic == TOPIC_EMERGENCY:
         if cmd == "EVACUATE":
-            device_states["ANUBIS_IOT/PHONGBEP"]["quat"] = "ON"
-            device_states["ANUBIS_IOT/PHONGBEP"]["maylanh"] = "OFF"
-            device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "ON"
-            device_states["ANUBIS_IOT/PHONGKHACH"]["maylanh"] = "OFF"
-            device_states["ANUBIS_IOT/PHONGKHACH"]["cua"] = "OPEN"
-            device_states["ANUBIS_IOT/PHONGKHACH"]["rem"] = "OPEN"
-            device_states["ANUBIS_IOT/PHONGNGU"]["maylanh"] = "OFF"
-            device_states["ANUBIS_IOT/PHONGNGU"]["rem"] = "OPEN"
+            device_states[TOPIC_BEP]["quat"] = "ON"
+            device_states[TOPIC_BEP]["maylanh"] = "OFF"
+            device_states[TOPIC_BEP]["buzzer"] = "ON"
+            device_states[TOPIC_KHACH]["maylanh"] = "OFF"
+            device_states[TOPIC_KHACH]["cua"] = "OPEN"
+            device_states[TOPIC_KHACH]["rem"] = "OPEN"
+            device_states[TOPIC_NGU]["maylanh"] = "OFF"
+            device_states[TOPIC_NGU]["rem"] = "OPEN"
             fusion_state["silenced"] = False
             print("[EMERGENCY PLAYBOOK] Cross-room EVACUATE active!", flush=True)
         elif cmd == "CLEAR":
-            device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "OFF"
+            device_states[TOPIC_BEP]["buzzer"] = "OFF"
             fusion_state["silenced"] = True
             print("[EMERGENCY PLAYBOOK] CLEAR received, buzzer silenced.", flush=True)
         return
@@ -139,7 +145,7 @@ def evaluate_fusion(temp: float, gas: int, flame: int, now: float):
 
     fusion_state["level"] = level
     fusion_state["consecutive_high"] = min(10, consec)
-    device_states["ANUBIS_IOT/PHONGBEP"]["level"] = level
+    device_states[TOPIC_BEP]["level"] = level
     return round(gas_avg, 1), round(temp_rate, 2), level, reason, prev_level
 
 
@@ -174,21 +180,21 @@ def generate_readings(now: float):
 
 def publish_cross_room_playbook(client):
     # Offline-safe local protection
-    device_states["ANUBIS_IOT/PHONGBEP"]["quat"] = "ON"
-    device_states["ANUBIS_IOT/PHONGBEP"]["maylanh"] = "OFF"
+    device_states[TOPIC_BEP]["quat"] = "ON"
+    device_states[TOPIC_BEP]["maylanh"] = "OFF"
     if not fusion_state["silenced"]:
-        device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "ON"
+        device_states[TOPIC_BEP]["buzzer"] = "ON"
 
     if client.is_connected():
         cmds = [
-            ("ANUBIS_IOT/PHONGBEP", "BATQUATPHONGBEP"),
-            ("ANUBIS_IOT/PHONGBEP", "TATMAYLANHPHONGBEP"),
-            ("ANUBIS_IOT/PHONGKHACH", "TATMAYLANHPHONGKHACH"),
-            ("ANUBIS_IOT/PHONGNGU", "TATMAYLANHPHONGNGU"),
-            ("ANUBIS_IOT/PHONGKHACH", "MOCUAPHONGKHACH"),
-            ("ANUBIS_IOT/PHONGKHACH", "MOREMPHONGKHACH"),
-            ("ANUBIS_IOT/PHONGNGU", "MOREMPHONGNGU"),
-            ("ANUBIS_IOT/EMERGENCY", "EVACUATE"),
+            (TOPIC_BEP, "BATQUATPHONGBEP"),
+            (TOPIC_BEP, "TATMAYLANHPHONGBEP"),
+            (TOPIC_KHACH, "TATMAYLANHPHONGKHACH"),
+            (TOPIC_NGU, "TATMAYLANHPHONGNGU"),
+            (TOPIC_KHACH, "MOCUAPHONGKHACH"),
+            (TOPIC_KHACH, "MOREMPHONGKHACH"),
+            (TOPIC_NGU, "MOREMPHONGNGU"),
+            (TOPIC_EMERGENCY, "EVACUATE"),
         ]
         for topic, cmd in cmds:
             client.publish(topic, cmd)
@@ -210,11 +216,12 @@ def push_http(khach, ngu, bep):
             },
         ),
     ]
+    headers = {"X-Device-Token": DEVICE_INGEST_TOKEN} if DEVICE_INGEST_TOKEN else {}
     for url, params in endpoints:
         try:
-            resp = requests.get(url, params=params, timeout=5)
+            resp = requests.get(url, params=params, headers=headers, timeout=5)
             if resp.status_code != 200:
-                print(f"[HTTP WARN] {url} -> {resp.status_code}", flush=True)
+                print(f"[HTTP WARN] {url} -> {resp.status_code} ({resp.text[:120]})", flush=True)
         except Exception as exc:
             print(f"[HTTP ERR] {url} -> {exc}", flush=True)
 
@@ -222,17 +229,30 @@ def push_http(khach, ngu, bep):
 def main():
     global BASE_URL
     parser = argparse.ArgumentParser(description="ESP32 3-room SmartHome MQTT & HTTP Simulator (Sensor Fusion + Playbook)")
-    parser.add_argument("--local", action="store_true", help="Send HTTP telemetry to http://localhost/webIOT instead of https://iot.anubis.id.vn")
+    parser.add_argument("--local", action="store_true", help="Send HTTP telemetry to http://localhost:8787 instead of https://iot.anubis.id.vn")
+    parser.add_argument("--base-url", help="Override target HTTP base URL (default: env SMARTHOME_BASE_URL)")
     args = parser.parse_args()
     if args.local:
-        BASE_URL = "http://localhost/webIOT"
-    print(f"[SIM] Target HTTP API: {BASE_URL}", flush=True)
+        BASE_URL = "http://localhost:8787"
+    if args.base_url:
+        BASE_URL = args.base_url.rstrip("/")
+    print(f"[SIM] Target HTTP API: {BASE_URL} | MQTT: {MQTT_BROKER}:{MQTT_PORT} (TLS={MQTT_USE_TLS}) | Prefix: {MQTT_TOPIC_PREFIX}", flush=True)
+
+    if MQTT_BROKER == "broker.emqx.io" and (not MQTT_USE_TLS or not MQTT_USERNAME):
+        print("[SECURITY WARN] Using public broker.emqx.io without TLS/auth. Configure MQTT_BROKER, MQTT_USE_TLS=true, MQTT_USERNAME/PASSWORD and a private MQTT_TOPIC_PREFIX for production.", flush=True)
+    if not DEVICE_INGEST_TOKEN:
+        print("[SECURITY WARN] DEVICE_INGEST_TOKEN is not set; HTTP legacy ingest requests will be rejected (401/503).", flush=True)
 
     client_id = f"sim-smarthome-{uuid.uuid4().hex[:8]}"
     if hasattr(mqtt, "CallbackAPIVersion"):
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
     else:
         client = mqtt.Client(client_id=client_id)
+
+    if MQTT_USE_TLS:
+        client.tls_set()
+    if MQTT_USERNAME:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
     client.on_connect = on_connect
     client.on_message = on_message
@@ -251,14 +271,14 @@ def main():
                 if bep["level"] == "critical" and prev_level != "critical":
                     publish_cross_room_playbook(client)
                 elif bep["level"] == "normal" and prev_level == "critical":
-                    device_states["ANUBIS_IOT/PHONGBEP"]["buzzer"] = "OFF"
+                    device_states[TOPIC_BEP]["buzzer"] = "OFF"
                     if client.is_connected():
-                        client.publish("ANUBIS_IOT/EMERGENCY", "CLEAR")
+                        client.publish(TOPIC_EMERGENCY, "CLEAR")
 
                 if client.is_connected():
-                    client.publish("ANUBIS_IOT/PHONGKHACH", json.dumps(khach))
-                    client.publish("ANUBIS_IOT/PHONGNGU", json.dumps(ngu))
-                    client.publish("ANUBIS_IOT/PHONGBEP", json.dumps(bep))
+                    client.publish(TOPIC_KHACH, json.dumps(khach))
+                    client.publish(TOPIC_NGU, json.dumps(ngu))
+                    client.publish(TOPIC_BEP, json.dumps(bep))
                     print(f"[PUB] Khach={khach} | Ngu={ngu} | Bep={bep}", flush=True)
                 last_pub = now
 

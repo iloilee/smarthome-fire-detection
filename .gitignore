@@ -14,4 +14,9 @@ simulator/simulator.log
 simulator/trigger_gas.txt
 .env
 .env.*
+!.env.example
+!simulator/.env.example
 .dev.vars
+worker/.dev.vars
+!.dev.vars.example
+!worker/.dev.vars.example

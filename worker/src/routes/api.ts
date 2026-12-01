@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { ActivityLogRow, AppVariables, DeviceRow, Env, IncidentStatus, SafetyLevel, SensorPoint } from "../types";
+import { rewriteTopicPrefix } from "../mqtt-config";
 import {
   acknowledgeSafety,
   CLEAR_MQTT_COMMANDS,
@@ -8,6 +9,7 @@ import {
   executeEmergencyPlaybook,
   getSafetyState,
   saveSafetyState,
+  type MqttCommandItem,
 } from "../safety";
 import {
   deleteIncidentById,
@@ -30,8 +32,12 @@ import {
   hashPassword,
   requireApiAdmin,
   requireApiAuth,
+  requireNonDemo,
+  requireRealAdmin,
+  resolveSessionSecret,
   setSessionCookie,
   signSession,
+  timingSafeStringEqual,
   verifyPassword,
 } from "../auth";
 
@@ -48,6 +54,10 @@ const api = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 function vnNowSql(): string {
   return "datetime('now', '+7 hours')";
+}
+
+function mapCommandsWithPrefix(commands: MqttCommandItem[], topicPrefix?: string): MqttCommandItem[] {
+  return commands.map((cmd) => ({ ...cmd, topic: rewriteTopicPrefix(cmd.topic, topicPrefix) }));
 }
 
 async function getRoomSummary(db: D1Database, phongId: number) {
@@ -88,12 +98,17 @@ async function getRoomSummary(db: D1Database, phongId: number) {
 
 // ==================== AUTH ====================
 api.post("/api/auth/login", async (c) => {
-  await ensureDemoAccounts(c.env.DB);
+  await ensureDemoAccounts(c.env.DB, c.env, c.req.url);
   const body = await c.req.json<{ username?: string; password?: string }>().catch(() => ({} as { username?: string; password?: string }));
   const username = (body.username ?? "").trim();
   const password = body.password ?? "";
   if (!username || !password) {
     return c.json({ ok: false, error: "Vui lòng nhập tên đăng nhập và mật khẩu." }, 400);
+  }
+
+  const secret = resolveSessionSecret(c.env, c.req.url);
+  if (!secret) {
+    return c.json({ ok: false, error: "Hệ thống chưa cấu hình SESSION_SECRET." }, 503);
   }
 
   const row = await c.env.DB.prepare(
@@ -107,41 +122,39 @@ api.post("/api/auth/login", async (c) => {
   }
 
   const token = await signSession(
-    { username: row.username, tennguoidung: row.tennguoidung, loai_tk: row.loai_tk },
-    c.env.SESSION_SECRET ?? ""
+    { username: row.username, tennguoidung: row.tennguoidung, loai_tk: row.loai_tk, is_demo: false },
+    secret
   );
   setSessionCookie(c, token);
   return c.json({
     ok: true,
-    user: { username: row.username, tennguoidung: row.tennguoidung, loai_tk: row.loai_tk },
+    user: { username: row.username, tennguoidung: row.tennguoidung, loai_tk: row.loai_tk, is_demo: false },
   });
 });
 
 api.post("/api/auth/demo", async (c) => {
-  await ensureDemoAccounts(c.env.DB);
-  const body = await c.req.json<{ role?: string }>().catch(() => ({} as { role?: string }));
-  const targetUsername = body.role === "user" ? "user" : "admin";
-
-  const row = await c.env.DB.prepare(
-    "SELECT username, tennguoidung, loai_tk FROM taikhoan WHERE username = ? LIMIT 1"
-  )
-    .bind(targetUsername)
-    .first<{ username: string; tennguoidung: string; loai_tk: number }>();
-
-  if (!row) {
-    return c.json({ ok: false, error: "Không tìm thấy tài khoản demo." }, 500);
+  if (c.env.DEMO_MODE_ENABLED === "false" || c.env.DEMO_MODE_ENABLED === "0") {
+    return c.json({ ok: false, error: "Chế độ Demo đang tạm tắt." }, 403);
   }
 
-  const token = await signSession(
-    { username: row.username, tennguoidung: row.tennguoidung, loai_tk: row.loai_tk },
-    c.env.SESSION_SECRET ?? ""
-  );
+  const secret = resolveSessionSecret(c.env, c.req.url);
+  if (!secret) {
+    return c.json({ ok: false, error: "Hệ thống chưa cấu hình SESSION_SECRET." }, 503);
+  }
+
+  const body = await c.req.json<{ role?: string }>().catch(() => ({} as { role?: string }));
+  const isDemoAdmin = body.role === "admin";
+  const demoUser = isDemoAdmin
+    ? { username: "demo-admin", tennguoidung: "Demo Quản trị (Chỉ xem)", loai_tk: 1, is_demo: true }
+    : { username: "demo-user", tennguoidung: "Demo Người dùng (Chỉ xem)", loai_tk: 0, is_demo: true };
+
+  const token = await signSession(demoUser, secret);
   setSessionCookie(c, token);
-  return c.json({ ok: true, user: row });
+  return c.json({ ok: true, user: demoUser });
 });
 
 api.post("/api/auth/register", async (c) => {
-  await ensureDemoAccounts(c.env.DB);
+  await ensureDemoAccounts(c.env.DB, c.env, c.req.url);
   const body = await c.req.json<{ username?: string; password?: string; tennguoidung?: string }>().catch(() => ({} as { username?: string; password?: string; tennguoidung?: string }));
   const username = (body.username ?? "").trim();
   const password = body.password ?? "";
@@ -237,7 +250,7 @@ api.get("/api/rooms/:slug", requireApiAuth, async (c) => {
   return c.json({ ok: true, room, ...summary, history });
 });
 
-api.post("/api/devices/:id/status", requireApiAuth, async (c) => {
+api.post("/api/devices/:id/status", requireApiAuth, requireNonDemo, async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) {
     return c.json({ ok: false, error: "ID thiết bị không hợp lệ." }, 400);
@@ -261,7 +274,7 @@ api.post("/api/devices/:id/status", requireApiAuth, async (c) => {
   return c.json({ ok: true, id_thietbi: id, trangthai });
 });
 
-api.post("/api/door/verify", requireApiAuth, async (c) => {
+api.post("/api/door/verify", requireApiAuth, requireNonDemo, async (c) => {
   const body = await c.req.json<{ password?: string; phong_id?: number }>().catch(() => ({} as { password?: string; phong_id?: number }));
   const password = (body.password ?? "").trim();
   const phongId = Number(body.phong_id ?? 1);
@@ -280,7 +293,7 @@ api.post("/api/door/verify", requireApiAuth, async (c) => {
     .first<{ keypad: string }>();
 
   const user = c.get("user")!;
-  if (row && password === row.keypad) {
+  if (row && (await timingSafeStringEqual(password, row.keypad))) {
     await c.env.DB.batch([
       c.env.DB.prepare("UPDATE thietbi SET trangthai = 'Mở' WHERE id_thietbi = 4"),
       c.env.DB.prepare(
@@ -303,7 +316,7 @@ api.get("/api/safety/state", requireApiAuth, async (c) => {
   return c.json({ ok: true, state });
 });
 
-api.post("/api/alerts/gas", requireApiAuth, async (c) => {
+api.post("/api/alerts/gas", requireApiAuth, requireNonDemo, async (c) => {
   const body = await c.req
     .json<{
       gas?: number;
@@ -409,7 +422,7 @@ api.post("/api/alerts/gas", requireApiAuth, async (c) => {
       level: evalRes.level,
       reason: evalRes.reason,
       playbookExecuted,
-      commands: playbookExecuted ? EMERGENCY_MQTT_COMMANDS : [],
+      commands: playbookExecuted ? mapCommandsWithPrefix(EMERGENCY_MQTT_COMMANDS, c.env.MQTT_TOPIC_PREFIX) : [],
       state,
     });
   }
@@ -452,7 +465,7 @@ api.post("/api/alerts/gas", requireApiAuth, async (c) => {
   });
 });
 
-api.post("/api/emergency/evacuate", requireApiAuth, async (c) => {
+api.post("/api/emergency/evacuate", requireApiAuth, requireNonDemo, async (c) => {
   const body = await c.req.json<{ reason?: string }>().catch(() => ({} as { reason?: string }));
   const reason = (body.reason ?? "").trim() || "Kích hoạt sơ tán khẩn cấp thủ công";
   const user = c.get("user")!;
@@ -469,15 +482,19 @@ api.post("/api/emergency/evacuate", requireApiAuth, async (c) => {
     updatedBy: user.username,
   });
   const pb = await executeEmergencyPlaybook(c.env.DB, user.username, reason);
-  return c.json({ ok: true, commands: pb.commands, state: pb.state });
+  return c.json({ ok: true, commands: mapCommandsWithPrefix(pb.commands, c.env.MQTT_TOPIC_PREFIX), state: pb.state });
 });
 
-api.post("/api/emergency/ack", requireApiAuth, async (c) => {
+api.post("/api/emergency/ack", requireApiAuth, requireNonDemo, async (c) => {
   const body = await c.req.json<{ action?: string }>().catch(() => ({} as { action?: string }));
   const action = body.action === "silence" ? "silence" : "reset";
   const user = c.get("user")!;
   const res = await acknowledgeSafety(c.env.DB, user.username, action);
-  return c.json({ ok: res.ok, commands: res.commands ?? CLEAR_MQTT_COMMANDS, state: res.state });
+  return c.json({
+    ok: res.ok,
+    commands: mapCommandsWithPrefix(res.commands ?? CLEAR_MQTT_COMMANDS, c.env.MQTT_TOPIC_PREFIX),
+    state: res.state,
+  });
 });
 
 // ==================== SCENES & SCHEDULES (B2) ====================
@@ -486,12 +503,17 @@ api.get("/api/scenes", requireApiAuth, async (c) => {
   return c.json({ ok: true, scenes });
 });
 
-api.post("/api/scenes/:slug/activate", requireApiAuth, async (c) => {
+api.post("/api/scenes/:slug/activate", requireApiAuth, requireNonDemo, async (c) => {
   const slug = c.req.param("slug") ?? "";
   const user = c.get("user")!;
   const res = await activateScene(c.env.DB, slug, user.username);
   if (!res.ok) return c.json({ ok: false, error: res.error }, 404);
-  return c.json({ ok: true, scene: res.scene, commands: res.commands, updatedCount: res.updatedCount });
+  return c.json({
+    ok: true,
+    scene: res.scene,
+    commands: mapCommandsWithPrefix(res.commands, c.env.MQTT_TOPIC_PREFIX),
+    updatedCount: res.updatedCount,
+  });
 });
 
 api.get("/api/schedules", requireApiAuth, async (c) => {
@@ -499,7 +521,7 @@ api.get("/api/schedules", requireApiAuth, async (c) => {
   return c.json({ ok: true, schedules });
 });
 
-api.post("/api/schedules", requireApiAuth, async (c) => {
+api.post("/api/schedules", requireApiAuth, requireNonDemo, async (c) => {
   const body = await c.req
     .json<{ name?: string; scene_slug?: string; time_hhmm?: string; days_mask?: string }>()
     .catch(() => ({} as { name?: string; scene_slug?: string; time_hhmm?: string; days_mask?: string }));
@@ -518,7 +540,7 @@ api.post("/api/schedules", requireApiAuth, async (c) => {
   return c.json({ ok: true, schedule: res.schedule }, 201);
 });
 
-api.patch("/api/schedules/:id", requireApiAuth, async (c) => {
+api.patch("/api/schedules/:id", requireApiAuth, requireNonDemo, async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID lịch không hợp lệ." }, 400);
   const body = await c.req
@@ -532,14 +554,19 @@ api.patch("/api/schedules/:id", requireApiAuth, async (c) => {
     if (!row) return c.json({ ok: false, error: "Không tìm thấy lịch." }, 404);
     const user = c.get("user")!;
     const res = await activateScene(c.env.DB, row.scene_slug, `${user.username} (lịch: ${row.name})`);
-    return c.json({ ok: res.ok, scene: res.scene, commands: res.commands, updatedCount: res.updatedCount });
+    return c.json({
+      ok: res.ok,
+      scene: res.scene,
+      commands: mapCommandsWithPrefix(res.commands, c.env.MQTT_TOPIC_PREFIX),
+      updatedCount: res.updatedCount,
+    });
   }
 
   await toggleSchedule(c.env.DB, id, body.enabled ? 1 : 0);
   return c.json({ ok: true });
 });
 
-api.delete("/api/schedules/:id", requireApiAuth, async (c) => {
+api.delete("/api/schedules/:id", requireApiAuth, requireNonDemo, async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return c.json({ ok: false, error: "ID lịch không hợp lệ." }, 400);
   await deleteSchedule(c.env.DB, id);
@@ -751,8 +778,7 @@ api.delete("/api/admin/devices/:id", requireApiAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
-api.get("/api/admin/users", requireApiAdmin, async (c) => {
-  await ensureDemoAccounts(c.env.DB);
+api.get("/api/admin/users", requireRealAdmin, async (c) => {
   const usersRes = await c.env.DB.prepare(
     "SELECT username, tennguoidung, loai_tk, created_at FROM taikhoan ORDER BY loai_tk DESC, username ASC"
   ).all();
@@ -789,10 +815,38 @@ api.delete("/api/admin/users/:username", requireApiAdmin, async (c) => {
 });
 
 // ==================== LEGACY ESP32 HTTP INGEST ====================
-api.get("/GetPhongKhach.php", async (c) => {
+async function requireDeviceIngestAuth(
+  c: Context<{ Bindings: Env; Variables: AppVariables }>,
+  next: Next
+): Promise<Response | void> {
+  if (c.env.LEGACY_INGEST_ENABLED === "false" || c.env.LEGACY_INGEST_ENABLED === "0") {
+    return c.text("Legacy ingest disabled", 403);
+  }
+
+  const expectedToken = (c.env.DEVICE_INGEST_TOKEN ?? "").trim();
+  if (!expectedToken) {
+    return c.text("DEVICE_INGEST_TOKEN is not configured", 503);
+  }
+
+  const authHeader = c.req.header("authorization") ?? "";
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const providedToken = (c.req.header("x-device-token") ?? bearerToken ?? c.req.query("token") ?? "").trim();
+
+  if (!providedToken || !(await timingSafeStringEqual(providedToken, expectedToken))) {
+    return c.text("Unauthorized device token", 401);
+  }
+
+  await next();
+}
+
+api.get("/GetPhongKhach.php", requireDeviceIngestAuth, async (c) => {
   const temp = c.req.query("temp");
   const humi = c.req.query("humi");
   const pass = c.req.query("pass");
+
+  if (pass !== undefined && c.env.ALLOW_LEGACY_KEYPAD_QUERY !== "true") {
+    return c.text("Keypad verification via GET query is disabled. Use POST /api/door/verify.", 403);
+  }
 
   const stmts: D1PreparedStatement[] = [];
   if (temp !== undefined && Number.isFinite(Number(temp))) {
@@ -809,13 +863,31 @@ api.get("/GetPhongKhach.php", async (c) => {
 
   let out = "✅ Du lieu duoc ghi thanh cong!";
   if (pass !== undefined) {
-    const found = await c.env.DB.prepare("SELECT id_key FROM keypass WHERE keypad = ? LIMIT 1").bind(pass).first();
-    out += found ? "OK" : "INVALID";
+    const failedCountRow = await c.env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM lichsuhoatdong
+       WHERE id_thietbi = 4 AND hanhdong = 'Mở cửa Thất Bại (ESP32)'
+         AND thoigian >= datetime('now', '+7 hours', '-10 minutes')`
+    ).first<{ cnt: number }>();
+
+    if ((failedCountRow?.cnt ?? 0) >= 5) {
+      return c.text("TOO_MANY_ATTEMPTS", 429);
+    }
+
+    const row = await c.env.DB.prepare("SELECT keypad FROM keypass WHERE id_thietbi = 4 LIMIT 1")
+      .first<{ keypad: string }>();
+    const valid = Boolean(row && (await timingSafeStringEqual(pass, row.keypad)));
+
+    if (!valid) {
+      await c.env.DB.prepare(
+        `INSERT INTO lichsuhoatdong (id_thietbi, username, hanhdong, thoigian) VALUES (4, 'esp32-khach', 'Mở cửa Thất Bại (ESP32)', ${vnNowSql()})`
+      ).run();
+    }
+    out += valid ? "OK" : "INVALID";
   }
   return c.text(out);
 });
 
-api.get("/GetPhongNgu.php", async (c) => {
+api.get("/GetPhongNgu.php", requireDeviceIngestAuth, async (c) => {
   const temp = c.req.query("temp");
   const humi = c.req.query("humi");
   const stmts: D1PreparedStatement[] = [];
@@ -833,7 +905,7 @@ api.get("/GetPhongNgu.php", async (c) => {
   return c.text("✅ Du lieu duoc ghi thanh cong!");
 });
 
-api.get("/GetPhongBep.php", async (c) => {
+api.get("/GetPhongBep.php", requireDeviceIngestAuth, async (c) => {
   const tempQ = c.req.query("temp");
   const humiQ = c.req.query("humi");
   const gasQ = c.req.query("gas");

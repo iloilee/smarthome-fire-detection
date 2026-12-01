@@ -1,0 +1,17 @@
+# Local Wrangler development secrets (copy to worker/.dev.vars for `wrangler dev`)
+# Generate random strings with: openssl rand -hex 32
+SESSION_SECRET="replace-with-local-random-session-secret-min-32-chars"
+DEVICE_INGEST_TOKEN="replace-with-local-random-device-ingest-token"
+
+# Optional feature flags
+LEGACY_INGEST_ENABLED="true"
+ALLOW_LEGACY_KEYPAD_QUERY="false"
+DEMO_MODE_ENABLED="true"
+SEED_DEMO_ACCOUNTS="false"
+# BOOTSTRAP_ADMIN_PASSWORD="replace-with-strong-initial-admin-password"
+
+# Optional private MQTT broker & topic prefix (defaults to broker.emqx.io & ANUBIS_IOT)
+# MQTT_BROKER_WSS_URL="wss://your-private-broker.example.com:8084/mqtt"
+# MQTT_TOPIC_PREFIX="ANUBIS_IOT_PRIVATE"
+# MQTT_WS_USERNAME="web-operator"
+# MQTT_WS_PASSWORD="replace-with-mqtt-ws-password"

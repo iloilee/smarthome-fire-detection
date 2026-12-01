@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "esbuild test/security.test.ts --bundle --format=esm --platform=node --outfile=dist/security.test.mjs && node --test dist/security.test.mjs",
     "build": "esbuild src/index.ts --bundle --format=esm --platform=neutral --target=es2022 --outfile=dist/worker.js --minify"
   },
   "dependencies": {

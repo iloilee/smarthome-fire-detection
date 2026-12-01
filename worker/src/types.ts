@@ -2,12 +2,23 @@ export interface Env {
   DB: D1Database;
   SESSION_SECRET?: string;
   ALERT_WEBHOOK_URL?: string;
+  DEVICE_INGEST_TOKEN?: string;
+  LEGACY_INGEST_ENABLED?: string;
+  ALLOW_LEGACY_KEYPAD_QUERY?: string;
+  DEMO_MODE_ENABLED?: string;
+  SEED_DEMO_ACCOUNTS?: string;
+  BOOTSTRAP_ADMIN_PASSWORD?: string;
+  MQTT_BROKER_WSS_URL?: string;
+  MQTT_TOPIC_PREFIX?: string;
+  MQTT_WS_USERNAME?: string;
+  MQTT_WS_PASSWORD?: string;
 }
 
 export interface SessionUser {
   username: string;
   tennguoidung: string;
   loai_tk: number;
+  is_demo?: boolean;
   exp: number;
 }
 
