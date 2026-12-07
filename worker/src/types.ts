@@ -12,6 +12,7 @@ export interface Env {
   MQTT_TOPIC_PREFIX?: string;
   MQTT_WS_USERNAME?: string;
   MQTT_WS_PASSWORD?: string;
+  CRON_SECRET?: string;
 }
 
 export interface SessionUser {

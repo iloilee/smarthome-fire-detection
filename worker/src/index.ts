@@ -52,7 +52,26 @@ app.onError((err, c) => {
 
 app.route("/", api);
 
+function cronSecretEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 app.get("/health", (c) => c.json({ ok: true, service: "smarthome-iot" }));
+
+app.post("/api/cron/tick", async (c) => {
+  const auth = c.req.header("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!c.env.CRON_SECRET || !token || !cronSecretEqual(token, c.env.CRON_SECRET)) {
+    return c.json({ ok: false, error: "Unauthorized" }, 401);
+  }
+  const result = await runDueSchedules(c.env.DB);
+  return c.json({ ok: true, result });
+});
 
 app.get("/favicon.svg", (c) =>
   c.body(FAVICON_SVG, 200, {

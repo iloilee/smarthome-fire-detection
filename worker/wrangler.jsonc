@@ -21,5 +21,8 @@
       "pattern": "iot.anubis.id.vn",
       "custom_domain": true
     }
-  ]
+  ],
+  "triggers": {
+    "crons": []
+  }
 }
