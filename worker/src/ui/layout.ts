@@ -190,7 +190,7 @@ export function renderShell(opts: LayoutOptions): string {
   </nav>
 
   <footer class="footer">
-    <span>SmartHome Fire &amp; Gas Detection · ESP32 + MQTT + Cloudflare Workers + D1</span>
+    <span>&copy; 2026 <strong>SmartHome Fire Detection</strong> - Developed by <strong>iloilee</strong></span>
     <span class="mono" id="clock-display">--:--:--</span>
   </footer>
 
